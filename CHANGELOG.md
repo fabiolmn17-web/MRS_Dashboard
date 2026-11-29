@@ -7,6 +7,9 @@ Versions follow `docs/PROCESS.md`:
 
 The current version is in `VERSION` and in the page footer. Entries before 6.3.1 were reconstructed from the commit history and the project notes on 13 Nov 2026.
 
+## 8.16.5 · 2026-11-29
+- **Data fix, VIX close of 25 Nov:** the history file held 28.29 for 25 Nov, a value the nightly update read before the official close (Cboe close 26.80, the value the next run saw). The joint view's "Fear vs price" tab measured Friday 27 Nov against it: "VIX −4.5 pts, 5th percentile, less fear than usual". With the close it reads "VIX −3.0 pts, 20th percentile, a normal fear reaction for this move". Only the raw VIX value of that row changed; the retired score columns of the row are left as they were. No code change.
+
 ## 8.16.4 · 2026-11-28
 - **Evidence tags trimmed:** grey notes next to the tags keep only the data range or a short source. Removed or shortened: "ON / OFF split: DF1, RB1, RB2" → 1963–2026 (joint view), "days like today" and "history, not a forecast" (DESCRIPTIVE already says it), "what options price" → options-implied (vol surface), "per trade · above a rising 200-day" → 2001–26 (clock tile), "(null)" → no edge (where to look). The scanner banner no longer ends with "Survivorship-free S1 / S2 / S3; see the Today card."
 
