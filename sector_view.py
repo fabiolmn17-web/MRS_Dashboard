@@ -7,6 +7,10 @@ an industry to open its top 10 holdings (scanner-style metrics).
 
 Sector rows are computed live in app.py (build_sector_table). Industry and
 holdings rows come from the nightly job (StockScanner/run_industry.py).
+
+8.17.0 (1 Dec 2026): a Momentum list column on the right. Sector rows: names of the sector on the scanner's momentum
+list / names of the sector in the scan. Industry rows: names among the ETF's top-10 holdings on the list / holdings.
+Clicking the number opens the names under the row (hidden checkbox + label, pure CSS: st.markdown runs no JS).
 """
 import html as _html
 import math
@@ -102,6 +106,33 @@ CSS = (
     '.sv .pend{color:#e3b48e;margin-left:4px;}'
     '.chip{display:inline-block;border:1px solid;border-radius:3px;padding:0 4px;margin-left:4px;font-size:0.66rem;'
     'font-weight:700;line-height:1.35;}'
+    # 8.17.0: momentum-list column and the inline names list
+    '.sv.wm .in{min-width:1390px;}'
+    '.sv.wm .g{grid-template-columns:minmax(190px,2.2fr) 0.55fr 0.95fr repeat(9,minmax(56px,0.72fr)) 1.05fr minmax(190px,1.9fr) minmax(96px,0.8fr);}'
+    '.sv .mck{display:none;}'
+    '.sv .mlist{display:none;background:#0a0a0a;border-bottom:1px solid #2a2724;padding:8px 10px 10px 30px;}'
+    # names right under the row: inside the <details> when it is open, after it when it is closed
+    '.sv .sw>.mck:checked~details:not([open])~.mlist,.sv .sw>.mck:checked~.g~.mlist,'
+    '.sv .iw>.mck:checked~details:not([open])~.mlist,'
+    '.sv .sw>.mck:checked~details>.mlist,.sv .iw>.mck:checked~details>.mlist{display:block;}'
+    '.sv .iw>.mlist{padding-left:46px;}'
+    '.sv .mbtn{display:inline-block;cursor:pointer;border:1px solid #649995;border-radius:4px;padding:1px 8px;'
+    'color:#85cac5;font-weight:700;font-family:"IBM Plex Mono",monospace;font-size:0.76rem;line-height:1.5;}'
+    '.sv .mbtn:hover{background:rgba(133,202,197,0.14);}'
+    '.sv .mbtn .of{color:#6e675f;font-weight:400;margin-left:1px;}'
+    '.sv .sw>.mck:checked~details>summary .mbtn,.sv .sw>.mck:checked~.g .mbtn,'
+    '.sv .iw>.mck:checked~details>summary .mbtn{background:#85cac5;color:#0a0a0a;border-color:#85cac5;}'
+    '.sv .sw>.mck:checked~details>summary .mbtn .of,.sv .sw>.mck:checked~.g .mbtn .of,'
+    '.sv .iw>.mck:checked~details>summary .mbtn .of{color:#2a2724;}'
+    '.sv .m0{color:#6e675f;font-family:"IBM Plex Mono",monospace;font-size:0.76rem;}'
+    '.sv .mhd{font-size:0.70rem;color:#a89f95;margin:0 0 6px 0;white-space:normal;}'
+    '.sv .mgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:4px 6px;}'
+    '.sv .mc{display:flex;align-items:baseline;gap:6px;background:#121212;border:1px solid #1a1918;border-radius:4px;'
+    'padding:3px 7px;font-size:0.74rem;white-space:nowrap;overflow:hidden;}'
+    '.sv .mc b{color:#f3ece2;min-width:44px;} .sv .mc .rt{color:#a89f95;font-family:"IBM Plex Mono",monospace;font-size:0.70rem;}'
+    '.sv .mc .r3{font-family:"IBM Plex Mono",monospace;font-size:0.70rem;}'
+    '.sv .mc .pb{color:#e3b48e;font-size:0.62rem;border:1px solid #b9805a;border-radius:3px;padding:0 3px;}'
+    '.sv table.hold td.mo{color:#85cac5;}'
     '</style>'
 )
 
@@ -166,12 +197,15 @@ def _label_meta(r) -> str:
     return ('<br><span class="meta">' + ' '.join(parts) + '</span>') if parts else ''
 
 
-def _holdings_table(h: pd.DataFrame) -> str:
+def _holdings_table(h: pd.DataFrame, mom_on=None) -> str:
     if h is None or h.empty:
         return '<div class="note" style="margin:4px 0;">Holdings not available for this ETF.</div>'
     s = '<table class="hold"><thead><tr>'
-    for lbl, cls in [('#', 'c'), ('Ticker', 'l'), ('Name', 'l'), ('Weight', ''), ('Close', ''), ('% 52W Hi', ''),
-                     ('RS Score', ''), ('RS 1Y', ''), ('RS 6M', ''), ('RS 3M', ''), ('RS 1M', ''), ('ATR', 'c'), ('Squeeze', 'c')]:
+    cols = [('#', 'c'), ('Ticker', 'l'), ('Name', 'l'), ('Weight', ''), ('Close', ''), ('% 52W Hi', ''),
+            ('RS Score', ''), ('RS 1Y', ''), ('RS 6M', ''), ('RS 3M', ''), ('RS 1M', ''), ('ATR', 'c'), ('Squeeze', 'c')]
+    if mom_on is not None:                      # 8.17.0: on the scanner's momentum list
+        cols.append(('Momentum list', 'c'))
+    for lbl, cls in cols:
         s += f'<th class="{cls}">{lbl}</th>'
     s += '</tr></thead><tbody>'
     for _, r in h.sort_values('rank').iterrows():
@@ -207,9 +241,106 @@ def _holdings_table(h: pd.DataFrame) -> str:
             s += f'<td style="color:{_col(r.get(k))};">{_pct(r.get(k))}</td>'
         s += f'<td class="c" style="color:{"#e8dccb" if atr else "#6e675f"};">{"●" if atr else "—"}</td>'
         s += f'<td class="c">{squeeze_cell(r)[0]}</td>'
+        if mom_on is not None:
+            on = str(r['ticker']).strip() in mom_on
+            s += f'<td class="c" style="color:{"#85cac5" if on else "#6e675f"};">{"●" if on else "—"}</td>'
         s += '</tr>'
     s += '</tbody></table>'
     return s
+
+
+# ── 8.17.0: momentum list by sector and by industry ETF ──────────────────────────────────────────────────
+def _true(s: pd.Series) -> pd.Series:
+    return s.astype(str).str.strip().str.lower().isin(['true', '1', 'yes'])
+
+
+def _str(v) -> str:
+    return v.strip() if isinstance(v, str) else ''
+
+
+def liquid(df: pd.DataFrame) -> pd.Series:
+    """The scanner's liquidity rule (7 Nov 2026), one definition for the scanner and the sector table: 50-day average
+    volume >= 500K (unknown passes) and ADR% >= 3. Scans before 7 Nov 2026: ADR% approximated by ATR% of price."""
+    num = lambda c: pd.to_numeric(df[c], errors='coerce') if c in df.columns else pd.Series(float('nan'), index=df.index)
+    if 'adr_pct' in df.columns:
+        adr, av = num('adr_pct'), num('avg_vol50')
+    else:
+        adr, av = num('atr_pct') * 100, num('avg_volume_50d')
+    return (av.isna() | (av >= 500_000)) & (adr >= 3)
+
+
+def momentum_map(scan_df, hold_df, yf_map=None) -> dict:
+    """Names on the scanner's momentum list (nightly `mom_list` column), by display sector and by industry ETF.
+
+    Same list as the scanner shows: mom_list AND the scanner's liquidity rule (liquid()).
+    Returns {'sec': {sector: dict(n, tot, names)}, 'etf': {ETF: dict(n, tot, names)}, 'on': set of tickers}, where
+    names are dicts (ticker, name, group, rating, rs3m, ext, pb) sorted by RS 3M, strongest first. Sector: n of tot
+    liquid scanned names in the sector. ETF: n of its top-10 holdings (tot = holdings listed). Empty dict without a scan."""
+    if scan_df is None or len(scan_df) == 0 or 'mom_list' not in scan_df.columns or 'ticker' not in scan_df.columns:
+        return {}
+    yf_map = yf_map or {}
+    d = scan_df.copy()
+    d['ticker'] = d['ticker'].astype(str).str.strip()
+    if 'sector' in d.columns:
+        d['_sec'] = d['sector'].map(lambda x: yf_map.get(_str(x), _str(x)))
+    else:
+        d['_sec'] = ''
+    d['_r3'] = pd.to_numeric(d['rs_3m'], errors='coerce') if 'rs_3m' in d.columns else float('nan')
+    liq = liquid(d)
+    on = d[_true(d['mom_list']) & liq].sort_values('_r3', ascending=False, na_position='last')
+
+    def rows(x):
+        out = []
+        for _, r in x.iterrows():
+            g = _str(r.get('ind_group')) or _str(r.get('industry'))
+            out.append(dict(ticker=r['ticker'], name=_str(r.get('name')), group=g, rating=r.get('rs_rating'),
+                            rs3m=r.get('_r3'), ext=r.get('ext_atr'), pb=_str(r.get('pb_setup'))))
+        return out
+
+    sec = {}
+    tot = d[liq].groupby('_sec').size().to_dict()
+    for k, g in on.groupby('_sec', sort=False):
+        if k:
+            sec[k] = dict(n=len(g), tot=int(tot.get(k, len(g))), names=rows(g))
+    etf = {}
+    if hold_df is not None and len(hold_df) and {'ETF', 'ticker'} <= set(hold_df.columns):
+        on_set = set(on['ticker'])
+        for e, h in hold_df.groupby('ETF'):
+            tk = [t for t in h['ticker'].astype(str).str.strip() if t]
+            x = on[on['ticker'].isin([t for t in tk if t in on_set])]
+            etf[e] = dict(n=len(x), tot=len(tk), names=rows(x))
+    return dict(sec=sec, etf=etf, on=set(on['ticker']))
+
+
+def _mom_cell(key: str, m) -> str:
+    """Last cell of a row: 'n /tot' as a label for the row's hidden checkbox (opens the names), or a dim count."""
+    if not m or not m.get('tot'):
+        return '<div class="c"><span class="m0">—</span></div>'
+    if m['n'] == 0:
+        return f'<div class="c"><span class="m0">0 /{m["tot"]}</span></div>'
+    return (f'<div class="c"><label for="{_e(key)}" class="mbtn" title="Show the {m["n"]} names on the momentum list">'
+            f'{m["n"]}<span class="of">/{m["tot"]}</span></label></div>')
+
+
+def _mom_list(m, what: str) -> str:
+    """The names under a row: compact tiles (ticker · RS rating · RS 3M · pullback tag), strongest RS 3M first."""
+    if not m or not m.get('n'):
+        return ''
+    h = (f'<div class="mhd">{m["n"]} {what} on the momentum list, strongest RS 3M first · ticker · RS rating · '
+         'RS 3M vs SPY · PB = on the Pullbacks scan. To open them in the scanner, pick this row in '
+         '&quot;Show in the scanner&quot; under the table.</div><div class="mgrid">')
+    for r in m['names']:
+        rt = '' if _nan(r.get('rating')) else f'{float(r["rating"]):.0f}'
+        r3 = r.get('rs3m')
+        r3t = '' if _nan(r3) else f'{float(r3) * 100:+.0f}%'
+        ext = r.get('ext')
+        tip = ' · '.join(x for x in [r.get('name', '')[:40], r.get('group', ''), (f'RS rating {rt}' if rt else ''),
+                                      ('' if _nan(r3) else f'RS 3M {float(r3) * 100:+.1f}%'),
+                                      ('' if _nan(ext) else f'{float(ext):+.1f} ATR vs the 50-day'), r.get('pb', '')] if x)
+        h += (f'<span class="mc" title="{_e(tip)}"><b>{_e(r["ticker"])}</b><span class="rt">{rt}</span>'
+              f'<span class="r3" style="color:{_col(r3)};">{r3t}</span>'
+              + ('<span class="pb">PB</span>' if r.get('pb') else '') + '</span>')
+    return h + '</div>'
 
 
 def _sort(df: pd.DataFrame, col: str, asc: bool) -> pd.DataFrame:
@@ -219,8 +350,10 @@ def _sort(df: pd.DataFrame, col: str, asc: bool) -> pd.DataFrame:
 
 
 def build_drilldown_html(sec_df: pd.DataFrame, ind_df, hold_df, sort_col: str, sort_asc: bool,
-                         ind_as_of: str = None) -> str:
+                         ind_as_of: str = None, mom: dict = None, mom_as_of: str = None) -> str:
     """HTML for st.markdown(unsafe_allow_html=True): native <details> rows, no iframe, no JS.
+    mom (8.17.0): momentum_map(); adds the Momentum list column and the names under each row
+    (hidden checkbox per row + <label> on the count; CSS shows the names when the box is ticked).
 
     Single line (no blank lines / indentation) so the markdown parser passes it through.
     """
@@ -228,13 +361,20 @@ def build_drilldown_html(sec_df: pd.DataFrame, ind_df, hold_df, sort_col: str, s
     hold_by_etf = {}
     if hold_df is not None and len(hold_df) > 0 and 'ETF' in hold_df.columns:
         hold_by_etf = {etf: g for etf, g in hold_df.groupby('ETF')}
+    wm = bool(mom)
+    msec, metf, mon = (mom.get('sec', {}), mom.get('etf', {}), mom.get('on', set())) if wm else ({}, {}, None)
 
-    h = CSS + '<div class="sv"><div class="ctl">'
+    h = CSS + f'<div class="sv{" wm" if wm else ""}"><div class="ctl">'
     h += ('Click a sector to see its industries, then an industry to see its top 10 holdings.' if have_ind
           else 'Industry drill-down not available yet: it is produced by the nightly scanner job.')
+    if wm:
+        h += ' Click a number under Momentum list to see those names.'
     h += '</div><div class="in"><div class="g hd">'
-    for lbl, cls in [('Sector / Industry', 'l'), ('ETF', ''), ('Close', ''), ('YTD', ''), ('1Y', ''), ('6M', ''),
-                     ('3M', ''), ('1M', ''), ('RS 1Y', ''), ('RS 6M', ''), ('RS 3M', ''), ('RS 1M', ''), ('6M&#8594;3M Trend', 'c'), ('Score', '')]:
+    hdr = [('Sector / Industry', 'l'), ('ETF', ''), ('Close', ''), ('YTD', ''), ('1Y', ''), ('6M', ''),
+           ('3M', ''), ('1M', ''), ('RS 1Y', ''), ('RS 6M', ''), ('RS 3M', ''), ('RS 1M', ''), ('6M&#8594;3M Trend', 'c'), ('Score', '')]
+    if wm:
+        hdr.append(('Momentum list', 'c'))
+    for lbl, cls in hdr:
         h += f'<div class="{cls}">{lbl}</div>'
     h += '</div>'
 
@@ -247,16 +387,33 @@ def build_drilldown_html(sec_df: pd.DataFrame, ind_df, hold_df, sort_col: str, s
                  if click else f'<div class="l"><span style="display:inline-block;width:14px;"></span>'
                                f'<b style="color:#f3ece2;">{_e(srow["Sector"])}</b></div>')
         cells += f'<div style="color:#a89f95;">{_e(srow["ETF"])}</div>' + _metric_cells(srow)
+        skey = f'svm-{srow["ETF"]}'
+        sm = msec.get(srow['Sector']) if wm else None
+        if wm:
+            cells += _mom_cell(skey, sm)
+            h += f'<div class="sw"><input type="checkbox" class="mck" id="{_e(skey)}">'
         if not click:
             h += f'<div class="g sr">{cells}</div>'
-            continue
-        h += f'<details class="sec"><summary class="g sr">{cells}</summary>'
-        for _, irow in inds.iterrows():
-            icells = (f'<div class="l"><span class="car"></span><span style="color:#a89f95;">{_e(irow["Industry"])}</span></div>'
-                      f'<div style="color:#a89f95;">{_e(irow["ETF"])}</div>' + _metric_cells(irow))
-            h += (f'<details class="ind"><summary class="g ir">{icells}</summary>'
-                  f'<div class="hp">{_holdings_table(hold_by_etf.get(irow["ETF"]))}</div></details>')
-        h += '</details>'
+        else:
+            h += f'<details class="sec"><summary class="g sr">{cells}</summary>'
+            if wm:
+                h += f'<div class="mlist">{_mom_list(sm, "names of the sector")}</div>'
+            for _, irow in inds.iterrows():
+                icells = (f'<div class="l"><span class="car"></span><span style="color:#a89f95;">{_e(irow["Industry"])}</span></div>'
+                          f'<div style="color:#a89f95;">{_e(irow["ETF"])}</div>' + _metric_cells(irow))
+                ikey = f'svm-i-{irow["ETF"]}'
+                im = metf.get(irow['ETF']) if wm else None
+                if wm:
+                    icells += _mom_cell(ikey, im)
+                    h += f'<div class="iw"><input type="checkbox" class="mck" id="{_e(ikey)}">'
+                h += (f'<details class="ind"><summary class="g ir">{icells}</summary>'
+                      + (f'<div class="mlist">{_mom_list(im, "of its top-10 holdings")}</div>' if wm else '')
+                      + f'<div class="hp">{_holdings_table(hold_by_etf.get(irow["ETF"]), mon)}</div></details>')
+                if wm:
+                    h += f'<div class="mlist">{_mom_list(im, "of its top-10 holdings")}</div></div>'
+            h += '</details>'
+        if wm:
+            h += f'<div class="mlist">{_mom_list(sm, "names of the sector")}</div></div>'
 
     h += '</div>'
     note = ('RS = additive return differential vs SPY. Trend = direction of the label: ↑ IMPROVING / ↓ FADING = upgraded / downgraded in the last 21 sessions, → STABLE otherwise (v5.5). '
@@ -272,5 +429,11 @@ def build_drilldown_html(sec_df: pd.DataFrame, ind_df, hold_df, sort_col: str, s
                  'Holdings: weight in the ETF, % 52W Hi = distance from the 52-week closing high, '
                  'RS Score = same composite, ATR <span style="color:#e8dccb">●</span> = bottom 35th pctile, Squeeze = squeeze level (High / Mid / Low compression, Fired ↑/↓ today). '
                  'Some industry ETFs hold non-US listings.')
+    if wm:
+        note += (' Momentum list = the scanner\'s momentum list (held RS +1 or higher, above the 200-day, 50-day above the '
+                 f'200-day; liquid names only, as in the scanner), nightly scan{" of " + _e(mom_as_of) if mom_as_of else ""}. '
+                 'Sector rows: names on the list / liquid names of the sector in the scan. Industry rows: names on the list '
+                 'among the ETF\'s top 10 holdings / holdings '
+                 'listed. Descriptive: being on the list is not a tested edge outside the DIP ZONE.')
     h += f'<div class="note">{note}</div></div>'
     return h.replace('\n', ' ')

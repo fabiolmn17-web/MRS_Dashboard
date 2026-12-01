@@ -954,6 +954,31 @@ if False:
         fresh='Data as of: ' + ' · '.join(_fresh), date_txt=f'{last_dt:%a %d %b %Y}'), unsafe_allow_html=True)
 # (end of the retired v6 score card block)
 
+
+# ── 8.17.0 (1 Dec 2026, Fabio): momentum list by sector / industry ETF for the sector table, and the jump to the scanner
+try:
+    _mom_map = sector_view.momentum_map(_scan_df, _hold_df, YF_TO_SECTOR)
+except Exception as _mm_err:
+    print(f'[momentum map] {_mm_err}')
+    _mom_map = {}
+
+
+def _sv_open_in_scanner():
+    """'Show in the scanner' under the sector table: Momentum list + the row's sector or ETF basket, other theme
+    parts cleared, then a jump to the scanner (flag read right after the scanner header)."""
+    k = st.session_state.get('sv_to_scan') or ''
+    if '|' not in k:
+        return
+    kind, val = k.split('|', 1)
+    st.session_state['ms_scan'] = 'L_all'
+    st.session_state['ms_th_sec'] = [val] if kind == 'S' else []
+    st.session_state['ms_th_ind'] = []
+    st.session_state['ms_th_etf'] = [val] if kind == 'E' else []
+    st.session_state['ms_th_lead'] = False
+    st.session_state['ms_th_role'] = theme_filter.ROLE_OPTS[0]
+    st.session_state['_sv_jump'] = k
+    st.session_state['sv_to_scan'] = ''          # back to the prompt, so the same row can be picked again
+
 # ── v6.4 (14 Nov 2026): Market detail fold (inventory: fold) ───────────────────────────────────────────
 with st.expander('Market detail: levels and changes, SPY / QQQ tickets, leaders, laggards, rotation',
                  expanded=True):   # v8.3.2: open by default (Fabio, 15 Nov 2026)
@@ -1011,6 +1036,112 @@ with st.expander('Market detail: levels and changes, SPY / QQQ tickets, leaders,
     except Exception as _rot_err:
         print(f'[rotation] {_rot_err}')
         _health('Sector rotation', _rot_err)
+
+    # ── Sectors and industries (8.17.0, Fabio: right under the rotation map, always open; was a closed fold lower
+    #    on the page) ────────────────────────────────────────────────────────────────────────────────────────
+    st.markdown('<div class="section-header" style="margin-top:14px;">Sectors and industries — relative strength vs SPY</div>',
+                unsafe_allow_html=True)
+
+
+    # Debug: show the actual as-of date of the fetched data, and flag any ticker
+    # whose last date lags behind the most recent one (partial-fetch staleness).
+    if _sec_closes is not None and len(_sec_closes) > 0:
+        _last_dates = {c: _sec_closes[c].dropna().index.max() for c in _sec_closes.columns}
+        _max_date   = max(_last_dates.values())
+        _stale      = {c: d for c, d in _last_dates.items() if d < _max_date}
+        _staleness_msg = f'Sector data as of **{_max_date.strftime("%b %d, %Y")}**'
+        if _stale:
+            _lag_list = ', '.join(f'{c} ({d.strftime("%b %d")})' for c, d in _stale.items())
+            _staleness_msg += f'  \n:warning: Lagging tickers: {_lag_list}'
+        st.caption(_staleness_msg)
+    else:
+        st.caption(':warning: Sector data fetch returned nothing.')
+
+    if _sec_df is not None and len(_sec_df) > 0:
+        def _pct(v, decimals=1):
+            if v is None or (isinstance(v, float) and np.isnan(v)): return '—'
+            sign = '+' if v > 0 else ''
+            return f'{sign}{v * 100:.{decimals}f}%'
+
+        def _cell_color(v):
+            if v is None or (isinstance(v, float) and np.isnan(v)): return '#9b958f'
+            return '#85cac5' if v > 0 else '#f4a062' if v < 0 else '#9b958f'
+
+        def _score_color(v):
+            if v >= 1.0:  return '#85cac5'
+            if v >= 0.5:  return '#649995'
+            if v <= -1.0: return '#f4a062'
+            if v <= -0.5: return '#b9805a'
+            return '#9b958f'
+
+        TREND_CFG = {
+            'IMPROVING': ('↑ IMPROVING',  '#85cac5', 'rgba(133,202,197,0.18)'),
+            'FADING':    ('↓ FADING',     '#f4a062', 'rgba(244,160,98,0.18)'),
+            'STABLE+':  ('→ STABLE',      '#649995', 'rgba(0,0,0,0)'),
+            'STABLE-':  ('→ STABLE',      '#b9805a', 'rgba(0,0,0,0)'),
+            'NEUTRAL':  ('— NEUTRAL',     '#9b958f', 'rgba(0,0,0,0)'),
+        }
+
+        # ── Sort controls ──────────────────────────────────────────────────────────
+        SORT_OPTIONS = {
+            'Composite Score': 'Score',
+            'Days in label': 'DaysInLabel',
+            'RS 1M':  'RS 1M',
+            'RS 3M':  'RS 3M',
+            'RS 6M':  'RS 6M',
+            'RS 1Y':  'RS 1Y',
+            '1M Return': '1M',
+            '3M Return': '3M',
+            '6M Return': '6M',
+            '1Y Return': '1Y',
+            'YTD Return': 'YTD',
+        }
+        sc1, sc2 = st.columns([2, 1])
+        with sc1:
+            sort_label = st.selectbox('Sort by', list(SORT_OPTIONS.keys()), index=0, key='sector_sort', label_visibility='collapsed')
+        with sc2:
+            sort_asc = st.checkbox('Ascending', value=False, key='sector_asc')
+        sort_col = SORT_OPTIONS[sort_label]
+        _sec_view = _sec_df.sort_values(sort_col, ascending=sort_asc).reset_index(drop=True)   # 8.17.0: local copy
+
+        # ── Sector -> industry -> top-10-holdings drill-down (sector_view.py) ──────
+        _ind_df, _hold_df = load_industry_data()
+        _ind_as_of = None
+        if _ind_df is not None and 'as_of' in _ind_df.columns and len(_ind_df):
+            _ind_as_of = str(_ind_df['as_of'].iloc[0])
+        _drill_html = sector_view.build_drilldown_html(
+            _sec_view, _ind_df, _hold_df, sort_col, sort_asc, ind_as_of=_ind_as_of,
+            mom=_mom_map, mom_as_of=_scan_date)
+        # Native <details> rows rendered in the page itself (no iframe, so no height limit).
+        st.markdown(_drill_html, unsafe_allow_html=True)
+    else:
+        st.info('Sector data temporarily unavailable.')
+    # 8.17.0 (1 Dec 2026, Fabio): open a row's momentum names in the scanner (Momentum list + that sector or ETF
+    #    basket), then jump down to it. A Streamlit rerun, not a page reload (the table itself is HTML, so it cannot
+    #    send a click back; the names open inline there without any rerun).
+    try:
+        if _mom_map:
+            _ind_nm = (dict(zip(_ind_df['ETF'], _ind_df['Industry']))
+                       if _ind_df is not None and {'ETF', 'Industry'} <= set(_ind_df.columns) else {})
+            _sv_opts, _sv_lbl = [''], {'': 'Choose a sector or industry'}
+            for _s_, _m_ in sorted(_mom_map['sec'].items(), key=lambda kv: -kv[1]['n']):
+                _sv_opts.append('S|' + _s_)
+                _sv_lbl['S|' + _s_] = f'Sector · {etf_names.plain(_s_)} · {_m_["n"]} of {_m_["tot"]} on the momentum list'
+            for _e_, _m_ in sorted(((e, m) for e, m in _mom_map['etf'].items() if m['n'] > 0), key=lambda kv: -kv[1]['n']):
+                _sv_opts.append('E|' + _e_)
+                _sv_lbl['E|' + _e_] = (f'Industry · {_ind_nm.get(_e_, _e_)} ({_e_}) · {_m_["n"]} of its top '
+                                       f'{_m_["tot"]} on the momentum list')
+            if st.session_state.get('sv_to_scan') not in _sv_opts:
+                st.session_state['sv_to_scan'] = ''
+            _sv_c1, _sv_c2 = st.columns([1.3, 2.2])
+            with _sv_c1:
+                st.selectbox('Show in the scanner', _sv_opts, format_func=lambda k: _sv_lbl.get(k, k), key='sv_to_scan',
+                             on_change=_sv_open_in_scanner,
+                             help='Opens the scanner on the Momentum list, filtered to this sector or to this industry '
+                                  "ETF's top 10 holdings, and scrolls down to it. The filters stay editable there.")
+    except Exception as _sv_err:
+        print(f'[sector -> scanner] {_sv_err}')
+        _health('Sector table → scanner', _sv_err)
 
 st.divider()
 
@@ -1590,6 +1721,14 @@ except Exception as _wl_e:
     st.caption('Watchlist could not be loaded this time.')
 
 st.markdown('<div class="section-header">Momentum &amp; trend scanner</div>', unsafe_allow_html=True)
+_sv_jump = st.session_state.pop('_sv_jump', None)
+if _sv_jump:                                          # 8.17.0: arrived from 'Show in the scanner' (sector table)
+    import json as _json_j, time as _time_j
+    components.html('<script>(function(){const D=window.parent.document;let n=0;const NONCE=' +
+                    _json_j.dumps(f'{_sv_jump}|{_time_j.time()}') + ';function go(){const h=[...D.querySelectorAll('
+                    '".section-header")].find(e=>e.textContent.indexOf("trend scanner")>=0);if(h){h.scrollIntoView('
+                    '{behavior:"smooth",block:"start"});}else if(n++<40){setTimeout(go,150);}}setTimeout(go,300);})();'
+                    '</script>', height=0)
 
 if _scan_df is not None and len(_scan_df) > 0:
     _sd = _scan_df.copy()
@@ -1662,7 +1801,7 @@ if _scan_df is not None and len(_scan_df) > 0:
     else:
         _adr, _av = _num('atr_pct') * 100, _num('avg_volume_50d')
         _liq_note = ' Until the next nightly scan ADR% is approximated by ATR% and volume is known for part of the list only.'
-    _liq = (_av.isna() | (_av >= 500_000)) & (_adr >= 3)
+    _liq = sector_view.liquid(_sd)          # 8.17.0: one definition, shared with the sector table's momentum counts
     _n_mom_all, _n_short_all = int(_m_long.sum()), int(_m_short.sum())
     _m_long, _m_short = _m_long & _liq, _m_short & _liq
     # 7 Nov 2026 (b): the optional filters (squeeze, earnings) act on every scan AND on the counts on the buttons.
@@ -1871,7 +2010,16 @@ if _scan_df is not None and len(_scan_df) > 0:
     _v_pre = _sd[_mask[_scan]] if _scan in _mask else _sd
     _th_sec_n = theme_filter.sector_col(_v_pre, YF_TO_SECTOR).value_counts().to_dict()
     _th_ind_n = theme_filter.group_col(_v_pre).value_counts().to_dict()
-    _t0, _t1, _t2, _t3 = st.columns([1.6, 2.4, 0.9, 1.5])
+    # 8.17.0: ETF basket = top-10 holdings of industry ETFs (opened from the sector table's momentum column)
+    _th_etf_opts = (sorted(_hold_df['ETF'].dropna().astype(str).unique())
+                    if _hold_df is not None and len(_hold_df) and 'ETF' in _hold_df.columns else [])
+    _th_etf_nm = (dict(zip(_ind_df['ETF'], _ind_df['Industry']))
+                  if _ind_df is not None and {'ETF', 'Industry'} <= set(_ind_df.columns) else {})
+    _v_pre_tk = set(_v_pre['ticker'].astype(str).str.strip()) if 'ticker' in _v_pre.columns else set()
+    _th_etf_n = {e: len(theme_filter.basket_tickers(_hold_df, [e]) & _v_pre_tk) for e in _th_etf_opts}
+    if st.session_state.get('ms_th_etf'):
+        st.session_state['ms_th_etf'] = [e for e in st.session_state['ms_th_etf'] if e in _th_etf_opts]
+    _t0, _t1, _t4, _t2, _t3 = st.columns([1.5, 2.2, 1.6, 0.9, 1.4])
     with _t0:
         _th_sec = st.multiselect('Sector', theme_filter.sector_options(_sd, YF_TO_SECTOR), key='ms_th_sec',
                                  format_func=lambda s: f'{etf_names.plain(s)}  ·  {_th_sec_n.get(s, 0)}', placeholder='All sectors',
@@ -1886,6 +2034,11 @@ if _scan_df is not None and len(_scan_df) > 0:
                                       'With sectors chosen, only their groups are listed. Several groups = one theme '
                                       '(e.g. Semiconductors + Computer Software). The number is how many stocks of '
                                       'this scan sit in each.')
+    with _t4:
+        _th_etf = st.multiselect('ETF basket (top 10)', _th_etf_opts, key='ms_th_etf',
+                                 format_func=lambda e: f'{_th_etf_nm.get(e, e)} ({e})  ·  {_th_etf_n.get(e, 0)}',
+                                 placeholder='All', help="The top 10 holdings of an industry ETF (nightly holdings file). "
+                                 'The number is how many stocks of this scan are among them.')
     with _t2:
         st.markdown('<div style="height:1.75rem;"></div>', unsafe_allow_html=True)
         _th_lead = st.checkbox('Leading sectors', value=False, key='ms_th_lead',
@@ -1967,12 +2120,13 @@ if _scan_df is not None and len(_scan_df) > 0:
     else:
         _v = _sd.loc[_cold_idx]
     _v = _v.assign(_side=_SCANS[_scan][2])            # squeeze / earnings / 200-day slope: already in the masks
-    if theme_filter.is_active(_th_sec, _th_ind, _th_lead, _th_role):      # 8.12.0: theme filter
+    if theme_filter.is_active(_th_sec, _th_ind, _th_lead, _th_role, _th_etf):      # 8.12.0: theme filter
         _n_pre = len(_v)
-        _v = theme_filter.apply(_v, _th_sec, _th_ind, _th_lead, _th_role, _sec_score, YF_TO_SECTOR, _leader_hold)
+        _v = theme_filter.apply(_v, _th_sec, _th_ind, _th_lead, _th_role, _sec_score, YF_TO_SECTOR, _leader_hold,
+                                tickers=(theme_filter.basket_tickers(_hold_df, _th_etf) if _th_etf else None))
         st.markdown(f'<div style="font-size:0.72rem;color:#a89f95;margin:-4px 0 8px 0;">'
                     f'<b style="color:#e3b48e;">THEME</b> · '
-                    f'{_html_mod.escape(theme_filter.summary(_th_sec, _th_ind, _th_lead, _th_role))}: '
+                    f'{_html_mod.escape(theme_filter.summary(_th_sec, _th_ind, _th_lead, _th_role, etfs=_th_etf))}: '
                     f'<b style="color:#f3ece2;">{len(_v)}</b> of {_n_pre} stocks in this scan. '
                     f'<span style="color:#6e675f;">A theme narrows where to look; it is not a tested edge. '
                     f'Descriptive.</span></div>', unsafe_allow_html=True)
@@ -2020,8 +2174,8 @@ if _scan_df is not None and len(_scan_df) > 0:
                                                    clickable=True, cols=_cols),
                               list(_shown['ticker'].astype(str)), min(760, 64 + 32 * len(_shown)))
         # 8.13.0 (26 Nov 2026, Fabio): the list as shown (scan + theme filter, table order) as a TradingView watchlist
-        _tv_lbl = _SCANS[_scan][0] + (' · ' + theme_filter.summary(_th_sec, _th_ind, _th_lead, _th_role)
-                                      if theme_filter.is_active(_th_sec, _th_ind, _th_lead, _th_role) else '')
+        _tv_lbl = _SCANS[_scan][0] + (' · ' + theme_filter.summary(_th_sec, _th_ind, _th_lead, _th_role, etfs=_th_etf)
+                                      if theme_filter.is_active(_th_sec, _th_ind, _th_lead, _th_role, _th_etf) else '')
         _tv_txt = tv_export.tv_text(_shown['ticker'], f'{_tv_lbl} {date.today():%d %b}')
         if _tv_txt:
             st.download_button(f'Export to TradingView · {_SCANS[_scan][0]} ({len(_shown)} names, .txt)', _tv_txt,
@@ -2061,87 +2215,6 @@ else:
 st.divider()
 
 
-# ══════════════════════════════════════════════════════════════════════════════
-# SECTOR PERFORMANCE & RELATIVE STRENGTH
-# ══════════════════════════════════════════════════════════════════════════════
-st.divider()
-with st.expander('Sectors and industries: relative strength vs SPY', expanded=_show_all):   # v6.4: folded
-    st.markdown('<div class="section-header">Sectors and industries — relative strength vs SPY</div>',
-                unsafe_allow_html=True)
-
-
-    # Debug: show the actual as-of date of the fetched data, and flag any ticker
-    # whose last date lags behind the most recent one (partial-fetch staleness).
-    if _sec_closes is not None and len(_sec_closes) > 0:
-        _last_dates = {c: _sec_closes[c].dropna().index.max() for c in _sec_closes.columns}
-        _max_date   = max(_last_dates.values())
-        _stale      = {c: d for c, d in _last_dates.items() if d < _max_date}
-        _staleness_msg = f'Sector data as of **{_max_date.strftime("%b %d, %Y")}**'
-        if _stale:
-            _lag_list = ', '.join(f'{c} ({d.strftime("%b %d")})' for c, d in _stale.items())
-            _staleness_msg += f'  \n:warning: Lagging tickers: {_lag_list}'
-        st.caption(_staleness_msg)
-    else:
-        st.caption(':warning: Sector data fetch returned nothing.')
-
-    if _sec_df is not None and len(_sec_df) > 0:
-        def _pct(v, decimals=1):
-            if v is None or (isinstance(v, float) and np.isnan(v)): return '—'
-            sign = '+' if v > 0 else ''
-            return f'{sign}{v * 100:.{decimals}f}%'
-
-        def _cell_color(v):
-            if v is None or (isinstance(v, float) and np.isnan(v)): return '#9b958f'
-            return '#85cac5' if v > 0 else '#f4a062' if v < 0 else '#9b958f'
-
-        def _score_color(v):
-            if v >= 1.0:  return '#85cac5'
-            if v >= 0.5:  return '#649995'
-            if v <= -1.0: return '#f4a062'
-            if v <= -0.5: return '#b9805a'
-            return '#9b958f'
-
-        TREND_CFG = {
-            'IMPROVING': ('↑ IMPROVING',  '#85cac5', 'rgba(133,202,197,0.18)'),
-            'FADING':    ('↓ FADING',     '#f4a062', 'rgba(244,160,98,0.18)'),
-            'STABLE+':  ('→ STABLE',      '#649995', 'rgba(0,0,0,0)'),
-            'STABLE-':  ('→ STABLE',      '#b9805a', 'rgba(0,0,0,0)'),
-            'NEUTRAL':  ('— NEUTRAL',     '#9b958f', 'rgba(0,0,0,0)'),
-        }
-
-        # ── Sort controls ──────────────────────────────────────────────────────────
-        SORT_OPTIONS = {
-            'Composite Score': 'Score',
-            'Days in label': 'DaysInLabel',
-            'RS 1M':  'RS 1M',
-            'RS 3M':  'RS 3M',
-            'RS 6M':  'RS 6M',
-            'RS 1Y':  'RS 1Y',
-            '1M Return': '1M',
-            '3M Return': '3M',
-            '6M Return': '6M',
-            '1Y Return': '1Y',
-            'YTD Return': 'YTD',
-        }
-        sc1, sc2 = st.columns([2, 1])
-        with sc1:
-            sort_label = st.selectbox('Sort by', list(SORT_OPTIONS.keys()), index=0, key='sector_sort', label_visibility='collapsed')
-        with sc2:
-            sort_asc = st.checkbox('Ascending', value=False, key='sector_asc')
-        sort_col = SORT_OPTIONS[sort_label]
-        _sec_df  = _sec_df.sort_values(sort_col, ascending=sort_asc).reset_index(drop=True)
-
-        # ── Sector -> industry -> top-10-holdings drill-down (sector_view.py) ──────
-        _ind_df, _hold_df = load_industry_data()
-        _ind_as_of = None
-        if _ind_df is not None and 'as_of' in _ind_df.columns and len(_ind_df):
-            _ind_as_of = str(_ind_df['as_of'].iloc[0])
-        _drill_html = sector_view.build_drilldown_html(
-            _sec_df, _ind_df, _hold_df, sort_col, sort_asc, ind_as_of=_ind_as_of)
-        # Native <details> rows rendered in the page itself (no iframe, so no height limit).
-        st.markdown(_drill_html, unsafe_allow_html=True)
-    else:
-        st.info('Sector data temporarily unavailable.')
 
 
 # Risk dial expander removed 8 Nov 2026: it repeated the band odds of the decision strip and the Risk today panel.

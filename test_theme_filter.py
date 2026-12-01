@@ -65,3 +65,18 @@ def test_empty_and_summary():
     s = tf.summary(['Technology'], ['Semiconductors', 'A', 'B', 'C'], True, tf.ROLE_OPTS[1])
     assert s == 'Technology · Semiconductors, A, B +1 · leading sectors · industry leaders'
     assert tf.is_active(role=tf.ROLE_OPTS[3])
+
+
+def test_etf_basket_8170():
+    d = _df()
+    hold = pd.DataFrame({'ETF': ['SMH', 'SMH', 'IGV', 'XBI'], 'ticker': ['NVDA', 'AMD', 'MSFT', 'NTRA']})
+    assert tf.basket_tickers(hold, ['SMH']) == {'NVDA', 'AMD'}
+    assert tf.basket_tickers(hold, []) == set() and tf.basket_tickers(None, ['SMH']) == set()
+    out = tf.apply(d, yf_map=YF, tickers=tf.basket_tickers(hold, ['SMH', 'XBI']))
+    assert list(out['ticker']) == ['NVDA', 'AMD', 'NTRA']
+    assert list(tf.apply(d, sectors=['Technology'], yf_map=YF, tickers={'NVDA', 'NTRA'})['ticker']) == ['NVDA']
+    assert tf.apply(d, yf_map=YF, tickers=set()).empty                 # a basket with no names shows nothing
+    assert len(tf.apply(d, yf_map=YF, tickers=None)) == len(d)          # None = no basket filter
+    assert tf.is_active(etfs=['SMH']) and not tf.is_active(etfs=[])
+    assert tf.summary(etfs=['SMH']) == 'SMH top 10'
+    assert tf.summary(['Technology'], etfs=['SMH', 'IGV']) == 'Technology · SMH, IGV top 10'

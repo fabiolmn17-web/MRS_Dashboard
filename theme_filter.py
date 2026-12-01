@@ -5,6 +5,8 @@ groups, leading sectors only, and the industry role of the stock.
 Brings back the sector / industry filters removed on 7 Nov 2026 (commit 1bbada3),
 now with several sectors and industry groups at once.
 Pure functions on the scan DataFrame, so they can be tested without Streamlit.
+8.17.0 (1 Dec 2026): ETF basket = the top-10 holdings of one or more industry ETFs (opened from the sector table's
+momentum column).
 """
 import pandas as pd
 
@@ -54,12 +56,22 @@ def _score(v):
         return -9.0
 
 
+def basket_tickers(hold_df, etfs=()):
+    """8.17.0: the top-10 holdings (tickers) of the chosen industry ETFs, from the nightly holdings file."""
+    if not etfs or hold_df is None or len(hold_df) == 0 or not {'ETF', 'ticker'} <= set(hold_df.columns):
+        return set()
+    return set(hold_df.loc[hold_df['ETF'].isin(list(etfs)), 'ticker'].astype(str).str.strip())
+
+
 def apply(df, sectors=(), industries=(), lead_sec=False, role='Any', sec_score=None, yf_map=None,
-          leader_hold=None):
-    """Rows of df that match every active part of the theme (AND across parts, OR within a list)."""
+          leader_hold=None, tickers=None):
+    """Rows of df that match every active part of the theme (AND across parts, OR within a list).
+    tickers (8.17.0): an ETF basket as a set of tickers; None = no basket filter."""
     if df is None or df.empty:
         return df
     m = pd.Series(True, index=df.index)
+    if tickers is not None:
+        m &= df['ticker'].astype(str).str.strip().isin(list(tickers)) if 'ticker' in df.columns else False
     sec = sector_col(df, yf_map)
     if sectors:
         m &= sec.isin(list(sectors))
@@ -84,11 +96,11 @@ def apply(df, sectors=(), industries=(), lead_sec=False, role='Any', sec_score=N
     return df[m]
 
 
-def is_active(sectors=(), industries=(), lead_sec=False, role='Any'):
-    return bool(sectors) or bool(industries) or bool(lead_sec) or (role not in (None, '', 'Any'))
+def is_active(sectors=(), industries=(), lead_sec=False, role='Any', etfs=()):
+    return bool(sectors) or bool(industries) or bool(lead_sec) or (role not in (None, '', 'Any')) or bool(etfs)
 
 
-def summary(sectors=(), industries=(), lead_sec=False, role='Any', max_items=3):
+def summary(sectors=(), industries=(), lead_sec=False, role='Any', max_items=3, etfs=()):
     """Short text of the active theme, e.g. 'Technology · Semiconductors, EDP Services · industry leaders'."""
     def _lst(x):
         x = list(x)
@@ -103,4 +115,6 @@ def summary(sectors=(), industries=(), lead_sec=False, role='Any', max_items=3):
     if role and role != 'Any':
         parts.append({ROLE_OPTS[1]: 'industry leaders', ROLE_OPTS[2]: 'leaders in leading industries',
                       ROLE_OPTS[3]: 'leading industries'}.get(role, role))
+    if etfs:
+        parts.append(_lst(etfs) + ' top 10')
     return ' · '.join(parts)

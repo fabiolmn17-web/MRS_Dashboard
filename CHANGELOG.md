@@ -7,6 +7,13 @@ Versions follow `docs/PROCESS.md`:
 
 The current version is in `VERSION` and in the page footer. Entries before 6.3.1 were reconstructed from the commit history and the project notes on 13 Nov 2026.
 
+## 8.17.0 · 2026-12-01
+- **Sectors and industries table moved up and always open:** it now sits right under the sector-rotation map in the Market detail section (it was a closed fold lower on the page).
+- **New Momentum list column on the right:** sector rows show the names of the sector on the scanner's momentum list / the liquid names of the sector in the scan (Health Care 78 / 195 on the 30 Nov close); industry rows show how many of the ETF's top-10 holdings are on the list (Cybersecurity 5 / 10). The list is the one the scanner shows (held RS +1 or higher, above the 200-day, 50 > 200, liquid names only), so the numbers match the scanner's counts. The holdings drill-down marks the names on the list.
+- **Click a number to see the names** right under the row (no reload): ticker, RS rating, RS 3M vs SPY and a PB tag for names on the Pullbacks scan, strongest RS 3M first; hover a name for the company, industry group and distance from the 50-day.
+- **"Show in the scanner"** under the table: pick a sector or industry and the scanner switches to the Momentum list, filtered to that sector or to the ETF's top 10 holdings, and the page scrolls down to it. A new scanner filter, **ETF basket (top 10)**, holds the industry choice and stays editable like the other theme filters.
+- One definition of the scanner's liquidity rule (`sector_view.liquid`) now serves both the scanner and the new column.
+
 ## 8.16.5 · 2026-11-29
 - **Data fix, VIX close of 25 Nov:** the history file held 28.29 for 25 Nov, a value the nightly update read before the official close (Cboe close 26.80, the value the next run saw). The joint view's "Fear vs price" tab measured Friday 27 Nov against it: "VIX −4.5 pts, 5th percentile, less fear than usual". With the close it reads "VIX −3.0 pts, 20th percentile, a normal fear reaction for this move". Only the raw VIX value of that row changed; the retired score columns of the row are left as they were. No code change.
 
