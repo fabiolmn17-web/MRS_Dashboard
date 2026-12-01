@@ -1,0 +1,57 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<!-- 8.17.1 (1 Dec 2026): sector / industry table as a two-way Streamlit component (same protocol as scan_table).
+     Clicking a number under "Momentum list" opens the names under the row (CSS) and sends the row to the app, which sets
+     the scanner to the Momentum list for that sector or ETF basket. One list open at a time; closing it sends that too.
+     Plain HTML, no build step. -->
+<style>html,body{margin:0;padding:0;background:transparent;color:#f3ece2;font-family:Barlow,system-ui,sans-serif;}
+#root{overflow:hidden;}</style>
+</head><body><div id="root"></div>
+<script>
+function send(type, data) { window.parent.postMessage(Object.assign({isStreamlitMessage: true, type: type}, data || {}), '*'); }
+var lastHtml = null, lastH = 0;
+// the page's brand fonts (@font-face rules) into this frame, so the table looks the same as before
+try {
+  Array.from(window.parent.document.querySelectorAll('style')).forEach(function (s) {
+    if (s.textContent.indexOf('@font-face') >= 0) document.head.appendChild(s.cloneNode(true));
+  });
+} catch (x) {}
+function fit() {                               // frame height follows the content (rows and lists open / closed)
+  var h = Math.ceil(document.getElementById('root').getBoundingClientRect().height) + 4;
+  if (Math.abs(h - lastH) > 1) { lastH = h; send('streamlit:setFrameHeight', {height: h}); }
+}
+new ResizeObserver(fit).observe(document.getElementById('root'));
+document.addEventListener('toggle', fit, true);
+document.addEventListener('change', function (e) {
+  var ck = e.target;
+  if (!ck || !ck.classList || !ck.classList.contains('mck')) return;
+  if (ck.checked) {                            // one list at a time: close the others
+    document.querySelectorAll('input.mck:checked').forEach(function (o) { if (o !== ck) o.checked = false; });
+  }
+  send('streamlit:setComponentValue', {value: {k: ck.dataset.k || '', on: ck.checked, n: Date.now() + Math.random()},
+                                       dataType: 'json'});
+  setTimeout(fit, 0);
+});
+document.addEventListener('click', function (e) {   // "Go to the scanner" in a names list: scroll the page down to it
+  if (!e.target.closest || !e.target.closest('.go')) return;
+  try {
+    var h = Array.from(window.parent.document.querySelectorAll('.section-header'))
+      .find(function (x) { return x.textContent.indexOf('trend scanner') >= 0; });
+    if (h) h.scrollIntoView({behavior: 'smooth', block: 'start'});
+  } catch (x) {}
+});
+window.addEventListener('message', function (e) {
+  if (!e.data || e.data.type !== 'streamlit:render') return;
+  var args = e.data.args || {};
+  if (args.html !== lastHtml) {                // rebuild only when the table changed (keeps open rows on reruns)
+    var open = {};
+    document.querySelectorAll('input.mck:checked').forEach(function (o) { open[o.id] = 1; });
+    lastHtml = args.html;
+    document.getElementById('root').innerHTML = args.html;
+    Object.keys(open).forEach(function (id) { var o = document.getElementById(id); if (o) o.checked = true; });
+  }
+  if (!lastH) { send('streamlit:setFrameHeight', {height: args.height || 700}); }
+  setTimeout(fit, 0);
+});
+send('streamlit:componentReady', {apiVersion: 1});
+</script></body></html>

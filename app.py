@@ -963,21 +963,33 @@ except Exception as _mm_err:
     _mom_map = {}
 
 
-def _sv_open_in_scanner():
-    """'Show in the scanner' under the sector table: Momentum list + the row's sector or ETF basket, other theme
-    parts cleared, then a jump to the scanner (flag read right after the scanner header)."""
-    k = st.session_state.get('sv_to_scan') or ''
+# 8.17.1: the sector table as a two-way component (sector_table/index.html, same protocol as scan_table): opening a
+#    momentum list in the table sends {k: 'S|<sector>' or 'E|<ETF>', on, n} back to the app.
+_sector_tbl = components.declare_component('sector_table', path=str(Path(__file__).parent / 'sector_table'))
+
+
+def _sv_apply(ev):
+    """A list opened in the sector table -> the scanner shows the Momentum list for that sector or ETF basket (other
+    theme parts cleared). Closing the list that set the scanner clears that filter again. Runs before the scanner's
+    widgets, so their keys can be set here."""
+    k, on = str(ev.get('k') or ''), bool(ev.get('on'))
     if '|' not in k:
         return
     kind, val = k.split('|', 1)
-    st.session_state['ms_scan'] = 'L_all'
-    st.session_state['ms_th_sec'] = [val] if kind == 'S' else []
-    st.session_state['ms_th_ind'] = []
-    st.session_state['ms_th_etf'] = [val] if kind == 'E' else []
-    st.session_state['ms_th_lead'] = False
-    st.session_state['ms_th_role'] = theme_filter.ROLE_OPTS[0]
-    st.session_state['_sv_jump'] = k
-    st.session_state['sv_to_scan'] = ''          # back to the prompt, so the same row can be picked again
+    if on:
+        st.session_state['ms_scan'] = 'L_all'
+        st.session_state['ms_th_sec'] = [val] if kind == 'S' else []
+        st.session_state['ms_th_ind'] = []
+        st.session_state['ms_th_etf'] = [val] if kind == 'E' else []
+        st.session_state['ms_th_lead'] = False
+        st.session_state['ms_th_role'] = theme_filter.ROLE_OPTS[0]
+        st.session_state['_sv_active'] = k
+    elif st.session_state.get('_sv_active') == k:
+        if kind == 'S' and st.session_state.get('ms_th_sec') == [val]:
+            st.session_state['ms_th_sec'] = []
+        if kind == 'E' and st.session_state.get('ms_th_etf') == [val]:
+            st.session_state['ms_th_etf'] = []
+        st.session_state['_sv_active'] = None
 
 # ── v6.4 (14 Nov 2026): Market detail fold (inventory: fold) ───────────────────────────────────────────
 with st.expander('Market detail: levels and changes, SPY / QQQ tickets, leaders, laggards, rotation',
@@ -1112,36 +1124,19 @@ with st.expander('Market detail: levels and changes, SPY / QQQ tickets, leaders,
         _drill_html = sector_view.build_drilldown_html(
             _sec_view, _ind_df, _hold_df, sort_col, sort_asc, ind_as_of=_ind_as_of,
             mom=_mom_map, mom_as_of=_scan_date)
-        # Native <details> rows rendered in the page itself (no iframe, so no height limit).
-        st.markdown(_drill_html, unsafe_allow_html=True)
+        # 8.17.1: two-way component (its frame grows with the rows and lists opened); plain markdown if it fails
+        try:
+            _sv_ev = _sector_tbl(html=_drill_html, height=110 + 48 * len(_sec_view), key='sector_tbl', default=None)
+        except Exception as _stb_err:
+            print(f'[sector table component] {_stb_err}')
+            _health('Sector table', f'interactive table unavailable, static copy shown ({_stb_err})')
+            st.markdown(_drill_html, unsafe_allow_html=True)
+            _sv_ev = None
+        if isinstance(_sv_ev, dict) and _sv_ev.get('n') != st.session_state.get('_sv_last_n'):
+            st.session_state['_sv_last_n'] = _sv_ev.get('n')      # each click once (the value stays on later reruns)
+            _sv_apply(_sv_ev)
     else:
         st.info('Sector data temporarily unavailable.')
-    # 8.17.0 (1 Dec 2026, Fabio): open a row's momentum names in the scanner (Momentum list + that sector or ETF
-    #    basket), then jump down to it. A Streamlit rerun, not a page reload (the table itself is HTML, so it cannot
-    #    send a click back; the names open inline there without any rerun).
-    try:
-        if _mom_map:
-            _ind_nm = (dict(zip(_ind_df['ETF'], _ind_df['Industry']))
-                       if _ind_df is not None and {'ETF', 'Industry'} <= set(_ind_df.columns) else {})
-            _sv_opts, _sv_lbl = [''], {'': 'Choose a sector or industry'}
-            for _s_, _m_ in sorted(_mom_map['sec'].items(), key=lambda kv: -kv[1]['n']):
-                _sv_opts.append('S|' + _s_)
-                _sv_lbl['S|' + _s_] = f'Sector · {etf_names.plain(_s_)} · {_m_["n"]} of {_m_["tot"]} on the momentum list'
-            for _e_, _m_ in sorted(((e, m) for e, m in _mom_map['etf'].items() if m['n'] > 0), key=lambda kv: -kv[1]['n']):
-                _sv_opts.append('E|' + _e_)
-                _sv_lbl['E|' + _e_] = (f'Industry · {_ind_nm.get(_e_, _e_)} ({_e_}) · {_m_["n"]} of its top '
-                                       f'{_m_["tot"]} on the momentum list')
-            if st.session_state.get('sv_to_scan') not in _sv_opts:
-                st.session_state['sv_to_scan'] = ''
-            _sv_c1, _sv_c2 = st.columns([1.3, 2.2])
-            with _sv_c1:
-                st.selectbox('Show in the scanner', _sv_opts, format_func=lambda k: _sv_lbl.get(k, k), key='sv_to_scan',
-                             on_change=_sv_open_in_scanner,
-                             help='Opens the scanner on the Momentum list, filtered to this sector or to this industry '
-                                  "ETF's top 10 holdings, and scrolls down to it. The filters stay editable there.")
-    except Exception as _sv_err:
-        print(f'[sector -> scanner] {_sv_err}')
-        _health('Sector table → scanner', _sv_err)
 
 st.divider()
 
@@ -1721,14 +1716,6 @@ except Exception as _wl_e:
     st.caption('Watchlist could not be loaded this time.')
 
 st.markdown('<div class="section-header">Momentum &amp; trend scanner</div>', unsafe_allow_html=True)
-_sv_jump = st.session_state.pop('_sv_jump', None)
-if _sv_jump:                                          # 8.17.0: arrived from 'Show in the scanner' (sector table)
-    import json as _json_j, time as _time_j
-    components.html('<script>(function(){const D=window.parent.document;let n=0;const NONCE=' +
-                    _json_j.dumps(f'{_sv_jump}|{_time_j.time()}') + ';function go(){const h=[...D.querySelectorAll('
-                    '".section-header")].find(e=>e.textContent.indexOf("trend scanner")>=0);if(h){h.scrollIntoView('
-                    '{behavior:"smooth",block:"start"});}else if(n++<40){setTimeout(go,150);}}setTimeout(go,300);})();'
-                    '</script>', height=0)
 
 if _scan_df is not None and len(_scan_df) > 0:
     _sd = _scan_df.copy()

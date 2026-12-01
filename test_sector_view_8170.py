@@ -65,6 +65,8 @@ def test_html_with_and_without_column():
     assert 'class="sv wm"' in body and '>Momentum list<' in body
     assert 'id="svm-XLK"' in body and 'for="svm-XLK"' in body              # checkbox + label per sector
     assert 'id="svm-i-SMH"' in body and 'for="svm-i-SMH"' in body          # and per industry
+    assert 'data-k="S|Technology"' in body and 'data-k="E|SMH"' in body    # 8.17.1: row key sent to the app
+    assert 'Go to the scanner' in body
     assert 'for="svm-i-IGV"' not in body and '0 /1' in body                # zero: dim count, nothing to open
     assert '2<span class="of">/3</span>' in body                            # Technology 2 of 3
     assert body.index('<b>AMD</b>') < body.index('<b>NVDA</b>')

@@ -10,7 +10,9 @@ holdings rows come from the nightly job (StockScanner/run_industry.py).
 
 8.17.0 (1 Dec 2026): a Momentum list column on the right. Sector rows: names of the sector on the scanner's momentum
 list / names of the sector in the scan. Industry rows: names among the ETF's top-10 holdings on the list / holdings.
-Clicking the number opens the names under the row (hidden checkbox + label, pure CSS: st.markdown runs no JS).
+Clicking the number opens the names under the row (hidden checkbox + label, pure CSS).
+8.17.1: the table runs in a small two-way component (sector_table/index.html): opening a list also sends its row to the
+app, which sets the scanner to the Momentum list for that sector / ETF basket (one list open at a time).
 """
 import html as _html
 import math
@@ -132,7 +134,8 @@ CSS = (
     '.sv .mc b{color:#f3ece2;min-width:44px;} .sv .mc .rt{color:#a89f95;font-family:"IBM Plex Mono",monospace;font-size:0.70rem;}'
     '.sv .mc .r3{font-family:"IBM Plex Mono",monospace;font-size:0.70rem;}'
     '.sv .mc .pb{color:#e3b48e;font-size:0.62rem;border:1px solid #b9805a;border-radius:3px;padding:0 3px;}'
-    '.sv table.hold td.mo{color:#85cac5;}'
+    '.sv .go{color:#e3b48e;cursor:pointer;margin-left:6px;font-weight:600;white-space:nowrap;}'
+    '.sv .go:hover{text-decoration:underline;}'
     '</style>'
 )
 
@@ -327,8 +330,8 @@ def _mom_list(m, what: str) -> str:
     if not m or not m.get('n'):
         return ''
     h = (f'<div class="mhd">{m["n"]} {what} on the momentum list, strongest RS 3M first · ticker · RS rating · '
-         'RS 3M vs SPY · PB = on the Pullbacks scan. To open them in the scanner, pick this row in '
-         '&quot;Show in the scanner&quot; under the table.</div><div class="mgrid">')
+         'RS 3M vs SPY · PB = on the Pullbacks scan. The scanner below now shows this list. '
+         '<span class="go" title="Scroll down to the scanner">Go to the scanner ↓</span></div><div class="mgrid">')
     for r in m['names']:
         rt = '' if _nan(r.get('rating')) else f'{float(r["rating"]):.0f}'
         r3 = r.get('rs3m')
@@ -368,7 +371,7 @@ def build_drilldown_html(sec_df: pd.DataFrame, ind_df, hold_df, sort_col: str, s
     h += ('Click a sector to see its industries, then an industry to see its top 10 holdings.' if have_ind
           else 'Industry drill-down not available yet: it is produced by the nightly scanner job.')
     if wm:
-        h += ' Click a number under Momentum list to see those names.'
+        h += ' Click a number under Momentum list to see those names here and in the scanner below.'
     h += '</div><div class="in"><div class="g hd">'
     hdr = [('Sector / Industry', 'l'), ('ETF', ''), ('Close', ''), ('YTD', ''), ('1Y', ''), ('6M', ''),
            ('3M', ''), ('1M', ''), ('RS 1Y', ''), ('RS 6M', ''), ('RS 3M', ''), ('RS 1M', ''), ('6M&#8594;3M Trend', 'c'), ('Score', '')]
@@ -391,7 +394,7 @@ def build_drilldown_html(sec_df: pd.DataFrame, ind_df, hold_df, sort_col: str, s
         sm = msec.get(srow['Sector']) if wm else None
         if wm:
             cells += _mom_cell(skey, sm)
-            h += f'<div class="sw"><input type="checkbox" class="mck" id="{_e(skey)}">'
+            h += f'<div class="sw"><input type="checkbox" class="mck" id="{_e(skey)}" data-k="{_e("S|" + str(srow["Sector"]))}">'
         if not click:
             h += f'<div class="g sr">{cells}</div>'
         else:
@@ -405,7 +408,7 @@ def build_drilldown_html(sec_df: pd.DataFrame, ind_df, hold_df, sort_col: str, s
                 im = metf.get(irow['ETF']) if wm else None
                 if wm:
                     icells += _mom_cell(ikey, im)
-                    h += f'<div class="iw"><input type="checkbox" class="mck" id="{_e(ikey)}">'
+                    h += f'<div class="iw"><input type="checkbox" class="mck" id="{_e(ikey)}" data-k="{_e("E|" + str(irow["ETF"]))}">'
                 h += (f'<details class="ind"><summary class="g ir">{icells}</summary>'
                       + (f'<div class="mlist">{_mom_list(im, "of its top-10 holdings")}</div>' if wm else '')
                       + f'<div class="hp">{_holdings_table(hold_by_etf.get(irow["ETF"]), mon)}</div></details>')

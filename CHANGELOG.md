@@ -7,6 +7,11 @@ Versions follow `docs/PROCESS.md`:
 
 The current version is in `VERSION` and in the page footer. Entries before 6.3.1 were reconstructed from the commit history and the project notes on 13 Nov 2026.
 
+## 8.17.1 · 2026-12-01
+- **Opening a momentum list in the sector table now sets the scanner too** (Fabio's request): click a number under Momentum list and the names open under the row, and the scanner below switches to the Momentum list for that sector or that industry ETF's top 10, without scrolling the page. "Go to the scanner ↓" in the list scrolls down to it. One list is open at a time (opening another replaces it); closing the list clears that filter in the scanner. The scanner's filters stay editable.
+- The sector table now runs in a small two-way component (`sector_table/index.html`, like the scanner table), so a click can reach the app without reloading the page; the frame grows with the rows and lists opened, and it uses the page's fonts. If the component cannot load, the same table is shown as before (static).
+- The "Show in the scanner" picker under the table is gone (the click does it now).
+
 ## 8.17.0 · 2026-12-01
 - **Sectors and industries table moved up and always open:** it now sits right under the sector-rotation map in the Market detail section (it was a closed fold lower on the page).
 - **New Momentum list column on the right:** sector rows show the names of the sector on the scanner's momentum list / the liquid names of the sector in the scan (Health Care 78 / 195 on the 30 Nov close); industry rows show how many of the ETF's top-10 holdings are on the list (Cybersecurity 5 / 10). The list is the one the scanner shows (held RS +1 or higher, above the 200-day, 50 > 200, liquid names only), so the numbers match the scanner's counts. The holdings drill-down marks the names on the list.
