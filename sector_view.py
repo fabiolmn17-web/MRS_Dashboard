@@ -440,3 +440,103 @@ def build_drilldown_html(sec_df: pd.DataFrame, ind_df, hold_df, sort_col: str, s
                  'listed. Descriptive: being on the list is not a tested edge outside the DIP ZONE.')
     h += f'<div class="note">{note}</div></div>'
     return h.replace('\n', ' ')
+
+
+# ── 8.18.0 (2 Dec 2026, Fabio): the industry lists (market_state.leaders_html / avoid_html) get a count column like the
+#    sector table: momentum-list names among the ETF's top 10 (leaders) and Deep dip setups among them (laggards).
+DIP_SHOW = ('Triggers (today or yesterday)', 'Watch: within 1 ATR of the line')   # = the scanner's Deep dip "Show"
+
+
+def deep_dip_map(scan_df, hold_df) -> dict:
+    """Deep dip setups among each industry ETF's top-10 holdings, as the scanner's Deep dip scan defines them (liquid(),
+    >= 25% above the 52-week low): triggers today or yesterday (dd_trig, dd_days <= 1) and the watch list (20 closes
+    above the 200 / 250 SMA, now within 1 ATR above it, no trigger yet: dd_watch). The scanner's own optional filters
+    (squeeze, earnings, depth) are not applied, as for the momentum counts.
+    Returns {ETF: dict(n, tot, trig, watch, names)}; names = dicts (ticker, name, kind 'trig' / 'watch', what, risk,
+    atr, rating), triggers first, then the watch list closest to the line. Empty dict without a scan or holdings."""
+    if (scan_df is None or len(scan_df) == 0 or 'ticker' not in scan_df.columns or hold_df is None
+            or len(hold_df) == 0 or not {'ETF', 'ticker'} <= set(hold_df.columns)):
+        return {}
+    d = scan_df.copy()
+    d['ticker'] = d['ticker'].astype(str).str.strip()
+
+    def num(c):
+        return pd.to_numeric(d[c], errors='coerce') if c in d.columns else pd.Series(float('nan'), index=d.index)
+
+    def txt(c):
+        if c not in d.columns:
+            return pd.Series('', index=d.index)
+        return d[c].fillna('').astype(str).str.strip().replace('nan', '')
+
+    base = liquid(d) & (num('off_lo252') >= 25)
+    trig = base & (txt('dd_trig') != '') & (num('dd_days') <= 1)
+    watch = base & (txt('dd_watch') != '') & ~trig
+    d['_kind'] = ''
+    d.loc[watch, '_kind'] = 'watch'
+    d.loc[trig, '_kind'] = 'trig'
+    d['_o'] = (d['_kind'] == 'watch').astype(int)
+    d['_a'] = num('dd_watch_atr')
+    cand = d[d['_kind'] != ''].sort_values(['_o', '_a'], na_position='last')
+    out = {}
+    for e, h in hold_df.groupby('ETF'):
+        tk = [t for t in h['ticker'].astype(str).str.strip() if t]
+        x = cand[cand['ticker'].isin(tk)]
+        names = []
+        for _, r in x.iterrows():
+            if r['_kind'] == 'trig':
+                dd = pd.to_numeric(r.get('dd_days'), errors='coerce')
+                when = 'today' if dd == 0 else 'yesterday'
+                sma = '' if _nan(r.get('dd_sma')) else f' {float(r["dd_sma"]):.0f}'
+                what = f'{_str(r.get("dd_trig"))}{sma} · {when}'
+                risk = r.get('dd_risk_pct')
+            else:
+                what, risk = _str(r.get('dd_watch')), None
+            names.append(dict(ticker=r['ticker'], name=_str(r.get('name')), kind=r['_kind'], what=what, risk=risk,
+                              atr=r.get('_a'), rating=r.get('rs_rating')))
+        out[e] = dict(n=len(x), tot=len(tk), trig=int((x['_kind'] == 'trig').sum()),
+                      watch=int((x['_kind'] == 'watch').sum()), names=names)
+    return out
+
+
+def count_cell(cid: str, k: str, m, what: str) -> str:
+    """Count cell for an industry table row (market_state): hidden checkbox + 'n /tot' label that opens the names row
+    (CSS :has) and, in the two-way component, sets the scanner. A dim count without names."""
+    if not m or not m.get('tot'):
+        return '<span class="m0">—</span>'
+    if m['n'] == 0:
+        return f'<span class="m0">0 /{m["tot"]}</span>'
+    return (f'<input type="checkbox" class="mck" id="{_e(cid)}" data-k="{_e(k)}">'
+            f'<label for="{_e(cid)}" class="mbtn" title="Show the {m["n"]} {_e(what)}">'
+            f'{m["n"]}<span class="of">/{m["tot"]}</span></label>')
+
+
+def dip_list(m) -> str:
+    """The names under a laggard-industry row: Deep dip triggers first, then the watch list."""
+    if not m or not m.get('n'):
+        return ''
+    parts = []
+    if m.get('trig'):
+        parts.append(f'{m["trig"]} trigger{"s" if m["trig"] != 1 else ""} today or yesterday')
+    if m.get('watch'):
+        parts.append(f'{m["watch"]} on watch (within 1 ATR above the 200 / 250 SMA, no trigger yet)')
+    scan = 'the Deep dip triggers' if m.get('trig') else 'the Deep dip watch list'
+    h = (f'<div class="mhd">{" · ".join(parts)} among its top-10 holdings · ticker · RS rating · setup · 1R % or ATR '
+         f'above the line. The scanner below now shows {scan} for this basket. '
+         '<span class="go" title="Scroll down to the scanner">Go to the scanner ↓</span></div><div class="mgrid">')
+    for r in m['names']:
+        rt = '' if _nan(r.get('rating')) else f'{float(r["rating"]):.0f}'
+        if r['kind'] == 'trig':
+            tail = '' if _nan(r.get('risk')) else f'1R {float(r["risk"]):.1f}%'
+            col = '#85cac5'
+        else:
+            tail = '' if _nan(r.get('atr')) else f'+{float(r["atr"]):.1f} ATR'
+            col = '#a89f95'
+        tip = ' · '.join(x for x in [r.get('name', '')[:40], r.get('what', ''), tail] if x)
+        h += (f'<span class="mc" title="{_e(tip)}"><b>{_e(r["ticker"])}</b><span class="rt">{rt}</span>'
+              f'<span class="r3" style="color:{col};">{_e(r["what"])}</span><span class="rt">{_e(tail)}</span></span>')
+    return h + '</div>'
+
+
+def mom_names(m, what: str = 'of its top-10 holdings') -> str:
+    """Public wrapper of the sector table's names list (momentum list), for market_state."""
+    return _mom_list(m, what)

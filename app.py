@@ -961,6 +961,12 @@ try:
 except Exception as _mm_err:
     print(f'[momentum map] {_mm_err}')
     _mom_map = {}
+# 8.18.0 (2 Dec 2026, Fabio): Deep dip setups among each industry ETF's top 10, for the laggards list
+try:
+    _dip_map = sector_view.deep_dip_map(_scan_df, _hold_df)
+except Exception as _dm_err:
+    print(f'[deep dip map] {_dm_err}')
+    _dip_map = {}
 
 
 # 8.17.1: the sector table as a two-way component (sector_table/index.html, same protocol as scan_table): opening a
@@ -977,19 +983,38 @@ def _sv_apply(ev):
         return
     kind, val = k.split('|', 1)
     if on:
-        st.session_state['ms_scan'] = 'L_all'
+        # 8.18.0: 'D|<ETF>' (laggards list) -> the Deep dip scan for that basket: triggers, or the watch list without one
+        st.session_state['ms_scan'] = 'L_dip' if kind == 'D' else 'L_all'
         st.session_state['ms_th_sec'] = [val] if kind == 'S' else []
         st.session_state['ms_th_ind'] = []
-        st.session_state['ms_th_etf'] = [val] if kind == 'E' else []
+        st.session_state['ms_th_etf'] = [val] if kind in ('E', 'D') else []
         st.session_state['ms_th_lead'] = False
         st.session_state['ms_th_role'] = theme_filter.ROLE_OPTS[0]
+        if kind == 'D':
+            _dm = (_dip_map or {}).get(val) or {}
+            st.session_state['ms_dipshow'] = sector_view.DIP_SHOW[0] if _dm.get('trig') else sector_view.DIP_SHOW[1]
         st.session_state['_sv_active'] = k
     elif st.session_state.get('_sv_active') == k:
         if kind == 'S' and st.session_state.get('ms_th_sec') == [val]:
             st.session_state['ms_th_sec'] = []
-        if kind == 'E' and st.session_state.get('ms_th_etf') == [val]:
+        if kind in ('E', 'D') and st.session_state.get('ms_th_etf') == [val]:
             st.session_state['ms_th_etf'] = []
         st.session_state['_sv_active'] = None
+
+
+def _list_tbl(html_str, key, rows):
+    """8.18.0: an industry list (leaders / laggards) in the same two-way component as the sector table, so a click on a
+    count opens the names under the row and sets the scanner (runs before the scanner's widgets). Static copy if the
+    component cannot load."""
+    try:
+        _ev = _sector_tbl(html=html_str, height=190 + 44 * max(int(rows), 1), key=key, default=None)
+    except Exception as _lt_err:
+        print(f'[{key} component] {_lt_err}')
+        st.markdown(html_str, unsafe_allow_html=True)
+        return
+    if isinstance(_ev, dict) and _ev.get('n') != st.session_state.get('_n_' + key):
+        st.session_state['_n_' + key] = _ev.get('n')      # each click once (the value stays on later reruns)
+        _sv_apply(_ev)
 
 # ── v6.4 (14 Nov 2026): Market detail fold (inventory: fold) ───────────────────────────────────────────
 with st.expander('Market detail: levels and changes, SPY / QQQ tickets, leaders, laggards, rotation',
@@ -1014,14 +1039,17 @@ with st.expander('Market detail: levels and changes, SPY / QQQ tickets, leaders,
 
     try:
         _ld_asof = str(_ind_df['as_of'].iloc[0]) if _ind_df is not None and 'as_of' in _ind_df.columns else None
-        st.markdown(market_state.leaders_html(_leaders, _mom_light, _hold_df, _ld_asof, _dropped), unsafe_allow_html=True)
+        _list_tbl(market_state.leaders_html(_leaders, _mom_light, _hold_df, _ld_asof, _dropped,
+                                            mom=_mom_map if _mom_map else None),
+                  'leaders_tbl', 0 if _leaders is None else len(_leaders))     # 8.18.0: Momentum list column
     except Exception as _ld_err:
         print(f'[leaders] {_ld_err}')
         _health('Leaders list', _ld_err)
 
     try:
-        st.markdown(market_state.avoid_html(rs_labels.laggards_shortlist(_ind_df), _hold_df, crash=bool(_crash)),
-                    unsafe_allow_html=True)
+        _lag_df = rs_labels.laggards_shortlist(_ind_df)
+        _list_tbl(market_state.avoid_html(_lag_df, _hold_df, crash=bool(_crash), dip=_dip_map if _dip_map else None),
+                  'laggards_tbl', 0 if _lag_df is None else len(_lag_df))     # 8.18.0: Deep dip setups column
     except Exception as _av_err:
         print(f'[avoid] {_av_err}')
         _health('Avoid list', _av_err)

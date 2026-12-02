@@ -217,6 +217,37 @@ def banner_html(light: dict, band: str, band_col: str, bp: pd.DataFrame, short: 
     return h.replace('\n', ' ')
 
 
+# 8.18.0 (2 Dec 2026): count column in the industry lists (momentum list / Deep dip setups among the top-10 holdings).
+#    A click on the number opens the names in a row under the industry (CSS :has, no rerun); in the two-way component
+#    (sector_table/index.html) it also sets the scanner. Styles as the sector table's momentum column.
+LIST_CSS = (
+    '<style>'
+    '.ld .mck{display:none;}'
+    '.ld tr.mrow{display:none;}'
+    '.ld tbody.lw:has(.mck:checked)>tr.mrow{display:table-row;}'
+    '.ld tr.mrow>td{background:#0a0a0a;padding:8px 10px 10px 30px;white-space:normal;text-align:left;'
+    'border-bottom:1px solid #2a2724;}'
+    '.ld .mbtn{display:inline-block;cursor:pointer;border:1px solid #649995;border-radius:4px;padding:1px 8px;'
+    'color:#85cac5;font-weight:700;font-family:"IBM Plex Mono",monospace;font-size:0.76rem;line-height:1.5;}'
+    '.ld .mbtn:hover{background:rgba(133,202,197,0.14);}'
+    '.ld .mbtn .of{color:#6e675f;font-weight:400;margin-left:1px;}'
+    '.ld tbody.lw:has(.mck:checked) .mbtn{background:#85cac5;color:#0a0a0a;border-color:#85cac5;}'
+    '.ld tbody.lw:has(.mck:checked) .mbtn .of{color:#2a2724;}'
+    '.ld .m0{color:#6e675f;font-family:"IBM Plex Mono",monospace;font-size:0.76rem;}'
+    '.ld .mhd{font-size:0.70rem;color:#a89f95;margin:0 0 6px 0;white-space:normal;}'
+    '.ld .mgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(215px,1fr));gap:4px 6px;}'
+    '.ld .mc{display:flex;align-items:baseline;gap:6px;background:#121212;border:1px solid #1a1918;border-radius:4px;'
+    'padding:3px 7px;font-size:0.74rem;white-space:nowrap;overflow:hidden;}'
+    '.ld .mc b{color:#f3ece2;min-width:44px;}'
+    '.ld .mc .rt{color:#a89f95;font-family:"IBM Plex Mono",monospace;font-size:0.70rem;}'
+    '.ld .mc .r3{font-family:"IBM Plex Mono",monospace;font-size:0.70rem;}'
+    '.ld .mc .pb{color:#e3b48e;font-size:0.62rem;border:1px solid #b9805a;border-radius:3px;padding:0 3px;}'
+    '.ld .go{color:#e3b48e;cursor:pointer;margin-left:6px;font-weight:600;white-space:nowrap;}'
+    '.ld .go:hover{text-decoration:underline;}'
+    '.ld .dimw td:not(.mcol),.ld .dimw th:not(.mcol),.ld .dimw .note{opacity:0.55;}'
+    '</style>')
+
+
 def _strong_holdings(hold_df: pd.DataFrame, etf: str, n: int = 3) -> str:
     """Up to n holdings with RS score >= +1 and within 10% of the 52-week closing high, by RS 3M."""
     if hold_df is None or len(hold_df) == 0 or 'ETF' not in hold_df.columns:
@@ -252,11 +283,14 @@ def _how(summary: str, body: str) -> str:
 
 
 def leaders_html(short: pd.DataFrame, light: dict, hold_df: pd.DataFrame = None, as_of: str = None,
-                 dropped: pd.DataFrame = None) -> str:
+                 dropped: pd.DataFrame = None, mom: dict = None) -> str:
+    """mom (8.18.0): sector_view.momentum_map(...) -> 'Momentum list' column (n of the ETF's top 10 on the scanner's
+    momentum list, click = names + scanner) in place of 'Strong holdings'. None = the 'Strong holdings' column as before."""
     ttl = ('Leaders to buy — industries first' if light.get('on') else
            'Leading industries — context in the dip window, not a buy list')     # v8.3.1
-    h = CSS + f'<div class="ld"><div class="hdr"><span class="ttl">{ttl}</span>'
+    h = CSS + LIST_CSS + f'<div class="ld"><div class="hdr"><span class="ttl">{ttl}</span>'
     h += light_html(light) + ev(light_ev(light)) + '</div>'
+    metf = (mom or {}).get('etf', {}) if mom is not None else None
     # 8.12.1 (25 Nov 2026): in CAUTION the 'where to look' line follows the framework (beaten-down names in the DIP ZONE,
     #    RS1-b) instead of pointing to the leaders; in ON it keeps the replay result only (light_detail has the rest).
     _look = ('Where to look first for longs, not an edge: holding structural leaders as a group did not beat SPY in the '
@@ -273,9 +307,10 @@ def leaders_html(short: pd.DataFrame, light: dict, hold_df: pd.DataFrame = None,
     h += '<table><thead><tr>'
     for lbl, cls in [('Industry', 'l'), ('ETF', 'l'), ('Sector', 'l'), ('Label', 'l'), ('Days in label', ''),
                      ('RS 1M', ''), ('RS 3M vs SPY (sort)', 'l'), ('RS 6M', ''), ('RS 1Y', ''), ('Why on the list', 'l'),
-                     ('Strong holdings', 'l'), ('Earnings, next 10 days', 'l')]:
+                     ('Momentum list' if metf is not None else 'Strong holdings', 'l mcol' if metf is not None else 'l'),
+                     ('Earnings, next 10 days', 'l')]:
         h += f'<th class="{cls}">{lbl}</th>'
-    h += '</tr></thead><tbody>'
+    h += '</tr></thead>'
     for _, r in short.iterrows():
         sc = float(r['Score'])
         lc = TEAL if sc >= 1.0 else TEAL_M
@@ -294,7 +329,7 @@ def leaders_html(short: pd.DataFrame, light: dict, hold_df: pd.DataFrame = None,
         if tag == '1M ↑':
             why += ' · 1M ↑ ' + ev('Watch')
         new = ' <span class="ev" style="color:#85cac5;border-color:#85cac5;background:rgba(133,202,197,0.18);">NEW</span>' if bool(r.get('New', False)) else ''
-        h += '<tr>'
+        h += '<tbody class="lw"><tr>'
         h += f'<td class="l"><b>{_e(r["Industry"])}</b>{new}</td>'
         h += f'<td class="l" style="color:#a89f95;">{_e(r["ETF"])}</td>'
         h += f'<td class="l" style="color:#a89f95;">{etf_names.html(r["Sector"])}</td>'
@@ -308,10 +343,18 @@ def leaders_html(short: pd.DataFrame, light: dict, hold_df: pd.DataFrame = None,
             c = DIM if _nan(v) else (TEAL if float(v) > 0 else ORANGE if float(v) < 0 else DIM)
             h += f'<td class="num" style="color:{c};">{_pct(v)}</td>'
         h += f'<td class="l" style="color:#e8dccb;">{why}</td>'
-        h += f'<td class="l">{_strong_holdings(hold_df, r["ETF"])}</td>'
+        if metf is not None:
+            import sector_view as _sv                      # local import: sector_view -> scan_view -> market_state
+            _m = metf.get(r['ETF'])
+            h += (f'<td class="l mcol">{_sv.count_cell("ldm-" + str(r["ETF"]), "E|" + str(r["ETF"]), _m, "names of its top 10 on the momentum list")}</td>')
+        else:
+            h += f'<td class="l">{_strong_holdings(hold_df, r["ETF"])}</td>'
         h += f'<td class="l">{_earn_soon(hold_df, r["ETF"])}</td>'
         h += '</tr>'
-    h += '</tbody></table>'
+        if metf is not None and _m and _m.get('n'):
+            h += f'<tr class="mrow"><td class="mcol" colspan="12">{_sv.mom_names(_m)}</td></tr>'
+        h += '</tbody>'
+    h += '</table>'
     h += _how('How this list is built and what is tested',
               'Industry ETFs, held labels (a label changes only after 3 sessions in a row at the new value). On the list: '
               'structural leader (+1.5), or outperforming (+0.5) with 3M stronger than 6M (1Y+, 6M−, 3M+). '
@@ -321,9 +364,14 @@ def leaders_html(short: pd.DataFrame, light: dict, hold_df: pd.DataFrame = None,
               'than 6M: +0.5 pp a month vs 3M weaker, not significant and sensitive to the window. '
               f'{ev("Provisional")} In Momentum CAUTION the leader-minus-laggard gap shrinks because laggards rebound. '
               'The RS 1M filter was dropped on 8 Nov 2026: leaders with a negative RS 1M did 0.6 pp a month better, not '
-              f'worse. {ev("Descriptive")} Strong holdings = top-10 '
-              'holdings with RS score ≥ +1 within 10% of the 52-week closing high, by RS 3M: where to start the chart '
-              'work, not a buy list.' + (f' Industry data as of {_e(as_of)}.' if as_of else ''))
+              f'worse. {ev("Descriptive")} '
+              + ('Momentum list = names among the ETF\'s top 10 holdings that are on the scanner\'s momentum list (held RS '
+                 '+1 or higher, above the 200-day, 50-day above the 200-day; liquid names only) / holdings listed, from the '
+                 'nightly scan. A click on the number shows the names under the row and sets the scanner below to that '
+                 'basket. Being on the list is not a tested edge outside the DIP ZONE.' if metf is not None else
+                 'Strong holdings = top-10 holdings with RS score ≥ +1 within 10% of the 52-week closing high, by RS 3M: '
+                 'where to start the chart work, not a buy list.')
+              + (f' Industry data as of {_e(as_of)}.' if as_of else ''))
     h += '</div>'
     return h.replace('\n', ' ')
 
@@ -495,36 +543,39 @@ def _rs_bar(v, lim: float = 0.20) -> str:
             f'</span><span class="num" style="color:{col};min-width:46px;text-align:right;">{_pct(v)}</span></span>')
 
 
-def avoid_html(lag: pd.DataFrame, hold_df: pd.DataFrame = None, crash: bool = False) -> str:
+def avoid_html(lag: pd.DataFrame, hold_df: pd.DataFrame = None, crash: bool = False, dip: dict = None) -> str:
     """crash (v8.1.0): SPY in the dip window (IN DIP or <= 20 sessions after the last DIP ZONE day). The list was tested
     against the old RISK-OFF band; the dip window is its v8 stand-in. In the window the list is shown dimmed under a
-    'rebound window' banner (laggards rebounded then; RS1: laggards did best in the dip zone). Nothing is hidden."""
+    'rebound window' banner (laggards rebounded then; RS1: laggards did best in the dip zone). Nothing is hidden.
+    dip (8.18.0): sector_view.deep_dip_map(...) -> 'Deep dip setups' column (triggers + watch among the ETF's top 10,
+    click = names + the scanner's Deep dip scan for that basket); it stays at full strength in the rebound window."""
     if crash:
-        h = CSS + ('<div class="ld" style="margin-top:14px;"><div class="hdr"><span class="ttl" style="color:#85cac5;">'
+        h = CSS + LIST_CSS + ('<div class="ld" style="margin-top:14px;"><div class="hdr"><span class="ttl" style="color:#85cac5;">'
                    'Laggards: rebound window, not an avoid list today</span>' + ev('Tested') + '</div>'
                    '<div class="note" style="font-size:0.80rem;color:#e8dccb;margin:-2px 0 6px 0;">SPY is in the dip '
                    'window. In the DIP ZONE itself, laggard <b>stocks</b> were the better longs (RS1: +0.62R vs +0.19R for '
                    'leaders, 2009–26; confirmed 2001–08); in the 20 sessions after it, the gap was noise. Laggard '
                    '<b>industries</b> as a group did not beat leading ones after beta (R1, 15 Nov 2026), so look for '
                    'beaten-down names, not beaten-down sectors. Shorts from this list lost.</div>'
-                   '<div style="opacity:0.55;">')
+                   '<div class="dimw">')
     else:
-        h = CSS + ('<div class="ld" style="margin-top:14px;"><div class="hdr"><span class="ttl" style="color:#f4a062;">'
+        h = CSS + LIST_CSS + ('<div class="ld" style="margin-top:14px;"><div class="hdr"><span class="ttl" style="color:#f4a062;">'
                    'Avoid: laggards — don\'t buy them for a catch-up outside the dip window</span>' + ev('Tested') + '</div><div>')
     if lag is None or len(lag) == 0:
         h += '<div class="note" style="font-size:0.78rem;">No industry passes the laggard filter today.</div></div></div>'
         return h.replace('\n', ' ')
     h += '<table><thead><tr>'
     for lbl, cls in [('Industry', 'l'), ('ETF', 'l'), ('Sector', 'l'), ('Label', 'l'), ('RS 1M', ''),
-                     ('RS 3M vs SPY (sort)', 'l'), ('Why on the list', 'l'), ('Weakest holdings', 'l')]:
+                     ('RS 3M vs SPY (sort)', 'l'), ('Why on the list', 'l'), ('Weakest holdings', 'l')] + \
+                    ([('Deep dip setups', 'l mcol')] if dip is not None else []):
         h += f'<th class="{cls}">{lbl}</th>'
-    h += '</tr></thead><tbody>'
+    h += '</tr></thead>'
     for _, r in lag.iterrows():
         sc = float(r['Score'])
         lc = ORANGE if sc <= -1.0 else ORANGE_M
         v1 = r.get('RS 1M')
         c1 = DIM if _nan(v1) else (TEAL if float(v1) > 0 else ORANGE if float(v1) < 0 else DIM)
-        h += '<tr>'
+        h += '<tbody class="lw"><tr>'
         h += f'<td class="l"><b>{_e(r["Industry"])}</b></td>'
         h += f'<td class="l" style="color:#a89f95;">{_e(r["ETF"])}</td>'
         h += f'<td class="l" style="color:#a89f95;">{etf_names.html(r["Sector"])}</td>'
@@ -533,8 +584,16 @@ def avoid_html(lag: pd.DataFrame, hold_df: pd.DataFrame = None, crash: bool = Fa
         h += f'<td class="l">{_rs_bar(r.get("RS 3M"))}</td>'
         h += f'<td class="l" style="color:#e8dccb;">{_e(r["Why"])}</td>'
         h += f'<td class="l">{_weak_holdings(hold_df, r["ETF"])}</td>'
+        _d = None
+        if dip is not None:
+            import sector_view as _sv                      # local import: sector_view -> scan_view -> market_state
+            _d = dip.get(r['ETF'])
+            h += (f'<td class="l mcol">{_sv.count_cell("lgd-" + str(r["ETF"]), "D|" + str(r["ETF"]), _d, "Deep dip setups among its top 10")}</td>')
         h += '</tr>'
-    h += '</tbody></table>'
+        if _d and _d.get('n'):
+            h += f'<tr class="mrow"><td class="mcol" colspan="9">{_sv.dip_list(_d)}</td></tr>'
+        h += '</tbody>'
+    h += '</table>'
     h += ('<div class="note" style="font-size:0.80rem;color:#f3ece2;margin-top:6px;"><b>Use: outside the dip window '
           'these industries lagged SPY by about 1 pp a month: don\'t buy them for a catch-up. In the dip window they '
           'rebounded with the market (+0.7 pp vs SPY a month) and outright shorts lost 2.7% a month, with a ≥5% squeeze in '
@@ -547,6 +606,13 @@ def avoid_html(lag: pd.DataFrame, hold_df: pd.DataFrame = None, crash: bool = Fa
               'bands (difference +1.7 pp, 95% CI +0.6 to +2.8). Outright shorts in RISK-OFF lost 2.7% a month (CI −4.5 to '
               '−1.0), with a ≥5% squeeze in 56% of months (every industry: 52%). Not beta-adjusted. '
               f'{ev("Provisional")} Across all bands laggards lag SPY slightly (0.3 pp a month, 1.0 pp over 3 months; CIs '
-              'include 0). Shorting them vs shorting any industry: no edge shown (audit v2, 8 Nov 2026).')
+              'include 0). Shorting them vs shorting any industry: no edge shown (audit v2, 8 Nov 2026).'
+              + (f' {ev("Descriptive")} Deep dip setups = top-10 holdings on the scanner\'s Deep dip scan: triggers today '
+                 'or yesterday (undercut or reclaim of the 200 / 250 SMA after 20 closes above it, stop not hit) plus the '
+                 'watch list (20 closes above, now within 1 ATR above the line, no trigger yet); liquid names 25%+ above '
+                 'the 52-week low / holdings listed. A click shows them under the row and sets the scanner to the Deep dip '
+                 'scan for that basket (triggers, or the watch list when there is no trigger). In the DIP ZONE, beaten-down '
+                 'names were the better longs (RS1-b, tested); the Deep dip setup frames the entry, the state carries it.'
+                 if dip is not None else ''))
     h += '</div></div>'
     return h.replace('\n', ' ')
