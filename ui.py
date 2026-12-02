@@ -29,8 +29,9 @@ def e(s):
     return _html.escape(str(s), quote=True)
 
 
-def tag(text: str, kind: str = None) -> str:
-    """Evidence tag. kind from the first word when not given ('Tested · in sample' -> TESTED + grey 'in sample')."""
+def tag(text: str, kind: str = None, title: str = None) -> str:
+    """Evidence tag. kind from the first word when not given ('Tested · in sample' -> TESTED + grey 'in sample').
+    8.18.1: optional `title` = hover text listing the checks behind the tag (help cursor)."""
     t = str(text).strip()
     first = t.replace('·', ' ').replace('(', ' ').split()[0].lower() if t else 'descriptive'
     k = _KINDS.get(kind or first, 'desc')
@@ -42,7 +43,8 @@ def tag(text: str, kind: str = None) -> str:
     if first in ('per', 'sized'):          # "Per trade · in sample" / "Sized · v8 run" -> TESTED + qualifier
         head, rest = 'Tested', t
     q = f'<span class="atn-q">{e(rest)}</span>' if rest else ''
-    return f'<span class="atn-tagw"><span class="atn-tag atn-{k}">{e(head)}</span>{q}</span>'
+    tt = f' title="{_html.escape(str(title), quote=True)}" style="cursor:help"' if title else ''
+    return f'<span class="atn-tagw"{tt}><span class="atn-tag atn-{k}">{e(head)}</span>{q}</span>'
 
 
 def kicker(main: str, sub: str = '') -> str:

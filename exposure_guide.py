@@ -14,6 +14,7 @@ States (all ex ante, at the close)
 200-day       8.5.0 (16 Nov 2026, DF1): F-UP = SPY close > SMA200 and SMA200 above its value 20 sessions ago.
               SPX 1963-2026: dips below a falling 200-day fell another 10% within 60 sessions in 45% of episodes,
               vs 12% above a rising one (both eras, same vol mix).
+              8.18.1: tag adds the out-of-sample (RB2) and placebo / bear-market (FP1, 2 Dec 2026) checks; hover = FILTER_CHECKS.
 Stance        set by the SPY phase and, in the DIP ZONE, the 200-day filter (v8 sizing 15 Nov; OOS 2001-08 + DF1 16 Nov; DS1 21 Nov: selection-adjusted):
               PRESS = ticket A or B open: 0.75% a trade, swing open risk <= 4%;
               NORMAL = DIP ZONE with SPY above a rising 200-day: 0.75% a trade, <= 3%;
@@ -830,6 +831,15 @@ def drop_odds_html(f200, in_dip: bool = True) -> str:
             f'losing the line mainly adds downside.</div></div>')
 
 
+FILTER_TAG = 'Tested · SPX 1963–2026 · 12 US ETFs · placebo-checked'
+FILTER_CHECKS = ('Checks passed: the split held in 1963–94 and 1995–2026 and at the same VIX mix (DF1) · '
+                 '8 neighbouring settings of the line and slope (RB1) · 12 US ETFs out of sample (RB2) · '
+                 'the dip budget that uses it survived selection among 15 versions (DS1) · '
+                 'its odds beat no state when scored forward on 113 sell-offs since 2001 (SV1) · '
+                 'the same ON / OFF pattern at random dates never matched it, no single bear market carries it, '
+                 'and it holds with volatility held fixed (FP1)')
+
+
 def filter_html(f200) -> str:
     """8.5.0: one line with SPY against its 200-day (DF1) and what it switches."""
     import ui
@@ -842,7 +852,7 @@ def filter_html(f200) -> str:
             if f200['close'] > f200['sma'] else 'below a still-rising 200-day'}[f200['state']]
     eff = ('a DIP ZONE keeps the normal budget (3%) and the early-dip window is the best place to enter' if up else
            'a DIP ZONE gets the small budget (1.5%): dips here have kept falling')
-    return (f'<div class="atn-tl" style="margin:12px 0 2px 0">200-day filter {ui.tag("Tested · SPX 1963–2026")}</div>'
+    return (f'<div class="atn-tl" style="margin:12px 0 2px 0">200-day filter {ui.tag(FILTER_TAG, title=FILTER_CHECKS)}</div>'
             f'<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:14px">'
             f'<span class="atn-chip" style="background:{col};color:#0a0a0a;font-weight:700">{"ON" if up else "OFF"} · SPY {_e(word)}</span>'
             f'<span style="font-family:IBM Plex Mono,monospace;color:#a89f95">{f200["close"]:,.2f} vs {f200["sma"]:,.2f} '

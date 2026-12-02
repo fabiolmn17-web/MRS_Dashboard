@@ -7,6 +7,12 @@ Versions follow `docs/PROCESS.md`:
 
 The current version is in `VERSION` and in the page footer. Entries before 6.3.1 were reconstructed from the commit history and the project notes on 13 Nov 2026.
 
+## 8.18.1 · 2026-12-02
+- **200-day filter: evidence tag updated after FP1** (Fabio's OK, 2 Dec). The tag on the stance card's filter line now reads TESTED · SPX 1963–2026 · 12 US ETFs · placebo-checked; hover it for the list of checks the filter has passed: both halves and the same VIX mix (DF1), 8 neighbouring settings (RB1), 12 US ETFs out of sample (RB2), the dip budget after selection (DS1), forward scoring on 113 sell-offs since 2001 (SV1), and the placebo, bear-market and volatility checks (FP1: the same ON / OFF pattern at random dates never matched the real split, p < 0.001; whole-cycle resampling −33.5 points [−52, −15], any one bear market left out −26 to −40; with volatility in the model, odds of a further 10% fall × 5.8, both eras). The rule itself does not change.
+- Joint view fold: the 200-day line names FP1 beside DF1, RB1 and RB2.
+- `ui.tag` takes an optional hover text (`title`, help cursor); every other tag is unchanged.
+- Tests: new `test_filter_tag_8181.py`.
+
 ## 8.18.0 · 2026-12-02
 - **Leading industries: Momentum list column** (Fabio's request) in place of "Strong holdings": how many of the industry ETF's top-10 holdings are on the scanner's momentum list (liquid names, as in the sector table). Click the number: the names open under the row (ticker, RS rating, RS 3M, PB = on the Pullbacks scan) and the scanner below switches to the Momentum list for that ETF basket, as in the sector table.
 - **Laggards: Deep dip setups column**: how many of the ETF's top-10 holdings are on the scanner's Deep dip scan, triggers today or yesterday plus the watch list (20 closes above the 200 / 250 SMA, now within 1 ATR above it, no trigger yet); liquid names at least 25% above the 52-week low. Click the number: the names open under the row (setup, 1R % or ATR above the line) and the scanner switches to the Deep dip scan for that basket (triggers, or the watch list when there is no trigger). In the dip window the laggards list stays dimmed as a rebound list, except this column.

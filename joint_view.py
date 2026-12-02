@@ -3,7 +3,7 @@ joint_view.py — Joint view card on the MRS (8.10.0, 21 Nov 2026)
 ==================================================================
 Two variables at once, in two market states, with today's point on top (the PCRM-style joint plot):
   1. The 200-day filter: dip depth E (ATR below the 50-day) vs the worst further fall within 60 sessions, S&P 500 DIP ZONE
-     days since 1963, filter ON vs OFF. The split itself is tested (DF1, RB1, RB2); the cell around today is descriptive.
+     days since 1963, filter ON vs OFF. The split itself is tested (DF1, RB1, RB2, FP1); the cell around today is descriptive.
   2. Fear vs price: SPY daily return vs the change in VIX (points), 1990-2026, by VIX width at the prior close.
 History: joint_long.csv (offline, build_joint_long.py). Today: SPY OHLC for E, the MRS history for SPY and VIX closes.
 Descriptive: it shows where today sits in the past, not what comes next.
@@ -334,6 +334,6 @@ HOW_TO_MD = """
 - **Today's point** shows where today sits in that history. It does not say what happens next.
 
 **200-day filter:** S&P 500 DIP ZONE days since 1963 (consecutive days overlap). The ON / OFF split is tested (DF1, robust in
-RB1, out of sample on 12 ETFs in RB2); the band around today is descriptive.
+RB1, out of sample on 12 ETFs in RB2, placebo and bear-market checked in FP1); the band around today is descriptive.
 **Fear vs price:** S&P 500 daily returns and VIX changes since 1990, by VIX width at the prior close. Descriptive.
 """
