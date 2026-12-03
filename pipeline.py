@@ -735,15 +735,56 @@ def score_dataframe(hist: pd.DataFrame, verbose: bool = True) -> pd.DataFrame:
     return hist
 
 
+# ── Closed sessions only (8.18.2, 3 Dec 2026) ──────────────────────────────────
+# GitHub starts the scheduled daily run hours late (30 Nov 12.6 h, 1 Dec 19.5 h, 2 Dec not by the next morning). A run
+# that landed while the next session traded stored that session's live Yahoo bar as a row and never corrected it
+# (2 Dec at 11:57 ET: SPY 739.18 / VIX 18.83 / volume 12.2M vs the 738.86 / 18.38 / 22.1M close); before the open the
+# same happened with the overnight VIX (1 Dec stored 21.32, close 19.26). A session now counts only from 16:30 New York
+# time (30 minutes for Yahoo to settle the closes; an early close at 13:00 ET is picked up by the next run).
+SESSION_CLOSED_ET = (16, 30)
+REFRESH_SESSIONS = 3    # stored sessions re-checked against the fresh download on every run
+
+
+def closed_session_cutoff(now_ny=None) -> pd.Timestamp:
+    """Latest date whose daily bar is final: today (New York) from 16:30 ET, otherwise yesterday. Bars and rows dated
+    after it belong to a session that is still trading (or has not opened) and are not stored."""
+    if now_ny is None:
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        now_ny = datetime.now(ZoneInfo('America/New_York'))
+    d = pd.Timestamp(now_ny.date())
+    if (now_ny.hour, now_ny.minute) < SESSION_CLOSED_ET:
+        d -= pd.Timedelta(days=1)
+    return d
+
+
+def trim_to_closed(obj, cutoff: pd.Timestamp):
+    """Drop the rows of a date-indexed Series / DataFrame dated after `cutoff` (tz-aware or naive index)."""
+    if obj is None or len(obj) == 0:
+        return obj
+    idx = pd.to_datetime(obj.index)
+    if idx.tz is not None:
+        idx = idx.tz_localize(None)
+    return obj.loc[(idx.normalize() <= cutoff)]
+
+
 # ── Core update logic ──────────────────────────────────────────────────────────
-def update_history(hist: pd.DataFrame, inp_map: dict) -> pd.DataFrame:
+def update_history(hist: pd.DataFrame, inp_map: dict, now_ny=None) -> pd.DataFrame:
     """
     Append new trading days and rescore the full history.
 
     inp_map: dict of pd.Timestamp -> {adl_level, b20_pct, zero_gamma, pc_ratio, skew}
              Built by auto_fetch.py (web) or MRS_Inputs_v4.xlsx (local).
+    now_ny:  New York time of the run (tests); default now. Only closed sessions are stored (8.18.2).
     """
     today_dt  = date.today()
+
+    # 8.18.2: a row stored before its session closed is dropped here and stored again after the close
+    cutoff = closed_session_cutoff(now_ny)
+    _hd = pd.to_datetime(hist['date']).dt.normalize()
+    if (_hd > cutoff).any():
+        print(f'  Dropping row(s) of a session not closed yet: {", ".join(str(d.date()) for d in _hd[_hd > cutoff])}')
+        hist = hist.loc[(_hd <= cutoff).values].reset_index(drop=True)
     last_date = hist['date'].max()
 
     # ── 1. Fetch market data (individual calls -- avoids GitHub Actions 403) ───
@@ -769,6 +810,44 @@ def update_history(hist: pd.DataFrame, inp_map: dict) -> pd.DataFrame:
     if _volume is not None:
         close = pd.concat([close, _volume], axis=1)
     close.index = close.index.normalize()
+
+    # 8.18.2: closed sessions only, and only days with an SPY close (no rows on NYSE holidays)
+    _open = close.index[close.index > cutoff]
+    if len(_open):
+        print(f'  Not storing {", ".join(str(d.date()) for d in _open)}: session not closed yet '
+              f'(cut-off {cutoff.date()}, 16:30 ET)')
+    close = close.loc[close.index <= cutoff]
+    if 'spy' in close.columns:
+        _nospy = close.index[close['spy'].isna()]
+        if len(_nospy):
+            print(f'  Not storing {", ".join(str(d.date()) for d in _nospy)}: no SPY close (holiday or missing bar)')
+        close = close.loc[close['spy'].notna()]
+    else:
+        print('  [WARN] No SPY bars fetched: no new rows this run.')
+        close = close.iloc[0:0]
+
+    # ── 1b. Re-check the last stored sessions (8.18.2) ────────────────────────
+    # A session stored while it still traded has an S&P 500 value that differs from the close: its market columns are
+    # replaced by the closing bars. Rows whose S&P 500 matches are left alone: SPY is dividend-adjusted (an ex-dividend
+    # day would otherwise shift the last rows against the older ones) and hand corrections (25 Nov VIX) stay.
+    if 'spx' in close.columns and len(hist):
+        hist = hist.sort_values('date').reset_index(drop=True)
+        for i in hist.index[-REFRESH_SESSIONS:]:
+            dt = pd.Timestamp(hist.at[i, 'date']).normalize()
+            if dt not in close.index or pd.isna(close.at[dt, 'spx']):
+                continue
+            old_spx = pd.to_numeric(hist.at[i, 'spx'], errors='coerce')
+            if pd.notna(old_spx) and abs(float(old_spx) - float(close.at[dt, 'spx'])) <= 0.01:
+                continue
+            changes = []
+            for col in ('spy', 'spx', 'vix', 'volume', 'skew'):
+                if col in close.columns and col in hist.columns and pd.notna(close.at[dt, col]):
+                    old, new = pd.to_numeric(hist.at[i, col], errors='coerce'), float(close.at[dt, col])
+                    if pd.isna(old) or abs(float(old) - new) > 1e-9:
+                        changes.append(f'{col} {float(old):.2f} -> {new:.2f}')
+                        hist.at[i, col] = new
+            if changes:
+                print(f'  Refreshed {dt.date()} (stored before the close): ' + ', '.join(changes))
 
     # ── 2. Fetch CBOE PC ratio ────────────────────────────────────────────────
     print('  Fetching CBOE PC ratio...')

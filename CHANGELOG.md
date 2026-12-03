@@ -7,6 +7,14 @@ Versions follow `docs/PROCESS.md`:
 
 The current version is in `VERSION` and in the page footer. Entries before 6.3.1 were reconstructed from the commit history and the project notes on 13 Nov 2026.
 
+## 8.18.2 · 2026-12-03
+- **The daily update stores only sessions that have closed.** GitHub has been starting the scheduled run hours late (30 Nov 12.6 h, 1 Dec 19.5 h, 2 Dec not by the next morning). A run that landed while the next session was trading stored that session's live Yahoo bar as a row: 2 Dec was written at 11:57 ET with SPY 739.18, S&P 500 7,406.83, VIX 18.83 and volume 12.2M (closes 738.86, 7,401.26, 18.38, 22.1M), and no later run corrected it, because only new dates were appended. Before the open the same happened with the overnight VIX (1 Dec stored 21.32 before the open; close 19.26).
+- A session now counts as closed from 16:30 New York time (`pipeline.closed_session_cutoff`). Bars dated after that are not stored, and a stored row of a session that has not closed is dropped and stored again after the close. An early close (13:00 ET) is picked up by the next run.
+- Each run re-checks the last 3 stored sessions: a row whose S&P 500 value differs from the close was stored mid-session, and its SPY, S&P 500, VIX, volume and SKEW are replaced by the closing values. The 2 Dec row is corrected on the next run (MRS score −3.70 → −3.94 in a dry run on the current file with the IBKR closes). Rows whose S&P 500 matches are left alone: SPY is dividend-adjusted, and hand corrections such as the 25 Nov VIX stay.
+- Days without an SPY close (NYSE holidays such as 26 Nov) are no longer stored as rows. Rows already in the file are not changed.
+- The forward logs (risk panel / pedal, allocation) are built on closed sessions only; the put log and the Yahoo vol backup skip a session that is still trading (their quotes are live).
+- Tests: new `test_closed_session_8182.py` (cut-off, mid-session run, stored 2 Dec row refreshed, pre-market row dropped, holiday bar, hand-fixed row kept, only the last 3 sessions re-checked).
+
 ## 8.18.1 · 2026-12-02
 - **200-day filter: evidence tag updated after FP1** (Fabio's OK, 2 Dec). The tag on the stance card's filter line now reads TESTED · SPX 1963–2026 · 12 US ETFs · placebo-checked; hover it for the list of checks the filter has passed: both halves and the same VIX mix (DF1), 8 neighbouring settings (RB1), 12 US ETFs out of sample (RB2), the dip budget after selection (DS1), forward scoring on 113 sell-offs since 2001 (SV1), and the placebo, bear-market and volatility checks (FP1: the same ON / OFF pattern at random dates never matched the real split, p < 0.001; whole-cycle resampling −33.5 points [−52, −15], any one bear market left out −26 to −40; with volatility in the model, odds of a further 10% fall × 5.8, both eras). The rule itself does not change.
 - Joint view fold: the 200-day line names FP1 beside DF1, RB1 and RB2.

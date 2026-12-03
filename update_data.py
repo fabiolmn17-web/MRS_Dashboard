@@ -57,6 +57,9 @@ def main():
     # fills the last Friday.
     today_date = auto_fetch._session_date()
     print(f'\n=== MRS Daily Update — session {today_date.date()} (runner date {datetime.date.today()}) ===\n')
+    # 8.18.2: bars of a session that has not closed (16:30 ET) are never stored or logged
+    cutoff = pipeline.closed_session_cutoff()
+    print(f'  Last closed session (16:30 ET cut-off): {cutoff.date()}')
 
     # ── Guard: skip non-trading sessions (holidays) ──────────────────────────
     if not is_trading_day(today_date):
@@ -93,6 +96,7 @@ def main():
         ind_p = Path(__file__).parent / 'StockScanner' / 'output' / 'industry_rs.csv'
         etfs = pd.read_csv(ind_p)['ETF'].dropna().unique().tolist() if ind_p.exists() else []
         spy, v3, closes = risk_panel.fetch_inputs(etfs)
+        spy, v3, closes = (pipeline.trim_to_closed(x, cutoff) for x in (spy, v3, closes))   # 8.18.2
         snap = risk_panel.build_snapshot(hist, spy, v3, closes, pipeline.regime_label)
         row = risk_panel.log_row(snap)
         mask = pd.to_datetime(hist['date']).dt.normalize() == pd.Timestamp(snap['date']).normalize()
@@ -113,7 +117,8 @@ def main():
     # 3c. Allocation rule forward log (allocation.py, 10 Nov 2026). Never blocks the update.
     try:
         import allocation
-        al_states = allocation.build(allocation.fetch())
+        al_states = allocation.build({t_: pipeline.trim_to_closed(df_, cutoff)          # 8.18.2: closed sessions
+                                      for t_, df_ in allocation.fetch().items()})
         if al_states:
             arow = allocation.log_row(al_states)
             d0 = max(s_['date'] for s_ in al_states.values())
@@ -136,6 +141,8 @@ def main():
     try:
         import put_log
         pday, prow = put_log.fetch_row()
+        if pd.Timestamp(pday).normalize() > cutoff:                                        # 8.18.2
+            raise RuntimeError(f'session {pd.Timestamp(pday).date()} still trading, quotes are live')
         mask = pd.to_datetime(hist['date']).dt.normalize() == pd.Timestamp(pday).normalize()
         if mask.any():
             for k, v in prow.items():
@@ -156,6 +163,8 @@ def main():
     try:
         import vol_core
         vw, vspot, vday = vol_core.yahoo_frame()
+        if pd.Timestamp(vday) > cutoff:                                                    # 8.18.2
+            raise RuntimeError(f'session {vday} still trading, chain is live')
         vsnap = vol_core.snapshot(vw, vspot, vday, 'yahoo')
         if vsnap['term']:
             vol_core.store(vsnap, 'yahoo')
