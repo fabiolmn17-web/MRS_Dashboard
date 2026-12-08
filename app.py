@@ -1786,6 +1786,18 @@ if _scan_df is not None and len(_scan_df) > 0:
         f'{_n_mom} on the momentum list'
         + (f' · MRS at scan {float(_scan_mrs):+.2f}' if _scan_mrs is not None and pd.notna(_scan_mrs) else '')
         + ' · updated nightly 10 PM UTC</div>', unsafe_allow_html=True)
+    # 8.19.0 (8 Dec 2026, Fabio): Phase chip counts (StockScanner/momentum.phase_fields; scan_view.phase_cell)
+    _has_phase = 'phase' in _sd.columns
+    if _has_phase:
+        _ph_all = _sd['phase'].fillna('').astype(str)
+        _ph_mom = _ph_all[_sd['_mom']]
+        st.markdown(scan_view.phase_counts_html(len(_sd), int((_ph_all == 'At highs').sum()),
+                                                int((_ph_all == 'Breaking down').sum()), int(_sd['_mom'].sum()),
+                                                int((_ph_mom == 'At highs').sum()), int((_ph_mom == 'Breaking down').sum())),
+                    unsafe_allow_html=True)
+    else:
+        st.markdown('<div style="font-size:0.74rem;color:#e3b48e;margin:-2px 0 8px 0;">Phase chips (At highs / Breaking '
+                    'down) arrive with the next nightly scan.</div>', unsafe_allow_html=True)
     if not _has_mom:
         st.info('The momentum columns arrive with the next nightly scan. Until then the table shows the Growth candidates.')
     if len(_sd) < 900:          # 3 Nov 2026: the broad US universe is ~1,500+ names; fewer = it fell back
@@ -2034,7 +2046,8 @@ if _scan_df is not None and len(_scan_df) > 0:
     _th_etf_n = {e: len(theme_filter.basket_tickers(_hold_df, [e]) & _v_pre_tk) for e in _th_etf_opts}
     if st.session_state.get('ms_th_etf'):
         st.session_state['ms_th_etf'] = [e for e in st.session_state['ms_th_etf'] if e in _th_etf_opts]
-    _t0, _t1, _t4, _t2, _t3 = st.columns([1.5, 2.2, 1.6, 0.9, 1.4])
+    _ph_n = ({o: int(scan_view.phase_mask(_v_pre, o).sum()) for o in scan_view.PHASE_OPTS[1:]} if _has_phase else {})
+    _t0, _t1, _t4, _t2, _t3, _t5 = st.columns([1.5, 2.2, 1.6, 0.9, 1.4, 1.2])   # 8.19.0: + Phase
     with _t0:
         _th_sec = st.multiselect('Sector', theme_filter.sector_options(_sd, YF_TO_SECTOR), key='ms_th_sec',
                                  format_func=lambda s: f'{etf_names.plain(s)}  ·  {_th_sec_n.get(s, 0)}', placeholder='All sectors',
@@ -2065,6 +2078,13 @@ if _scan_df is not None and len(_scan_df) > 0:
                                      'the group without the stock is held +1.5 with RS 1M not negative, or +0.5 with 3M '
                                      'stronger than 6M (same rule as the Leaders-to-buy list). Descriptive, untested. '
                                      'Older scans without industry groups: top-10 holding of a leader industry ETF.')
+    with _t5:                                           # 8.19.0: Phase filter, any scan
+        _ph_f = st.selectbox('Phase', scan_view.PHASE_OPTS, index=0, key='ms_phase', disabled=not _has_phase,
+                             format_func=lambda o: o if o == 'Any' else f'{o}  ·  {_ph_n.get(o, 0)}',
+                             help='At highs / Breaking down as in the Phase column (hover a chip for its conditions); '
+                                  'Neither = no chip. The number is how many stocks of this scan have that phase. '
+                                  'Descriptive: the conditions matched chart reads on blind charts; they sort charts, '
+                                  'not a tested edge.' + ('' if _has_phase else ' Arrives with the next nightly scan.'))
     if _scan in ('L_bases', 'S_bases', 'L_bo', 'S_bd'):   # bases v3 (8 Nov 2026): base quality filters
         _b0, _b1, _b2, _b3 = st.columns([1.2, 1.0, 1.3, 1.5])
         with _b0:
@@ -2145,6 +2165,14 @@ if _scan_df is not None and len(_scan_df) > 0:
                     f'<b style="color:#f3ece2;">{len(_v)}</b> of {_n_pre} stocks in this scan. '
                     f'<span style="color:#6e675f;">A theme narrows where to look; it is not a tested edge. '
                     f'Descriptive.</span></div>', unsafe_allow_html=True)
+    if _has_phase and _ph_f != 'Any':                  # 8.19.0: Phase filter (after the theme filter)
+        _n_pre_ph = len(_v)
+        _v = _v[scan_view.phase_mask(_v, _ph_f)]
+        st.markdown(f'<div style="font-size:0.72rem;color:#a89f95;margin:-4px 0 8px 0;">'
+                    f'<b style="color:#e3b48e;">PHASE</b> · {_html_mod.escape(_ph_f)}: '
+                    f'<b style="color:#f3ece2;">{len(_v)}</b> of {_n_pre_ph} stocks in this scan. '
+                    f'<span style="color:#6e675f;">Sorts charts; not a tested edge. Descriptive.</span></div>',
+                    unsafe_allow_html=True)
     _hv = pd.to_numeric(_v['heat_score'], errors='coerce') if 'heat_score' in _v.columns else pd.Series(0, index=_v.index)
     if _scan in ('L_dip', 'S_dip'):
         _lg = _scan == 'L_dip'
@@ -2184,7 +2212,7 @@ if _scan_df is not None and len(_scan_df) > 0:
         st.info('No stocks match the selected filters.')
     else:
         _shown = _v.head(600).assign(_chase=st.session_state.get('_ctx_chase', False))   # v6.3: breakout 'chasing' tag
-        _cols = None   # 8.7.2 (19 Nov 2026, Fabio): all 21 columns by default; the More columns switch is gone
+        _cols = None   # 8.7.2 (19 Nov 2026, Fabio): all columns by default (22 from 8.19.0); the More columns switch is gone
         _scan_table_and_chart(scan_view.build_html(_shown, _sec_label, _sec_score, _leader_hold, YF_TO_SECTOR,
                                                    clickable=True, cols=_cols),
                               list(_shown['ticker'].astype(str)), min(760, 64 + 32 * len(_shown)))
@@ -2209,6 +2237,11 @@ if _scan_df is not None and len(_scan_df) > 0:
                 'Above ≤ +5, Far above beyond (Above is a trend state, not a reversal warning: the next month\'s left tail was '
                 'no larger than near the SMA in stocks and ETFs; what changes is the upside, narrower by about 4–5 pp, and the '
                 'stop under the SMA50, which is far away: size down; audit v2, 8 Nov 2026). '
+                'Phase (8.19.0) = At highs: a new 52-week closing high within the last 20 sessions, close ≥ 4% above the '
+                '50-day SMA, 50-day above the 200-day; Breaking down: a new 60-session closing low within the last 20 '
+                'sessions, close ≥ 5% below the 50-day. These two conditions matched chart reads on blind charts (9 of 9 '
+                'and 7 of 10, small samples); they sort charts, not a tested edge. A name can show At highs while well '
+                'off a high made a few sessions ago: read it with % 52W Hi. '
                 'Momentum = 50-day SMA slope over 5 sessions: Weak ≤ −0.5%, Falling ≤ 0, '
                 'Building ≤ +0.5 (Fading if it came down from above +0.5 in the last 11 sessions), Persistent above. '
                 '5-day: dip ≤ −2%, pullback ≤ −3%, sharp ≤ −4%. Setup: PB 20d / 50d = pullback to a rising SMA (long), '

@@ -12,7 +12,7 @@ import re
 
 import pandas as pd
 
-from market_state import EXT_COL, MOM_COL, chip
+from market_state import EXT_COL, MOM_COL, chip, ev
 from state_view import RS_MODE_TIP
 import heat_score
 
@@ -110,7 +110,58 @@ def squeeze_cell(r):
     return '<span style="color:#6e675f;">—</span>' + dot, 0
 
 
-HEAD = [('Ticker', 'l'), ('Heat', 'c'), ('Sector', 'l'), ('Close', ''), ('% 52W Hi', ''), ('RS label (held)', 'l'),
+# 8.19.0 (8 Dec 2026, Fabio): Phase chip. Rules in StockScanner/momentum.phase_fields (nightly scan columns phase,
+# hi252_age, lo60_age); what survived the SA1 stage-analysis work. No stage numbers. Descriptive.
+PHASE_COL = {'At highs': TEAL, 'Breaking down': ORANGE}
+PHASE_OPTS = ['Any', 'At highs', 'Breaking down', 'Neither']
+PHASE_TIP = {'At highs': 'At highs: a new 52-week closing high within the last 20 sessions, close 4% or more above the '
+                         '50-day SMA, 50-day above the 200-day.',
+             'Breaking down': 'Breaking down: a new 60-session closing low within the last 20 sessions, close 5% or more '
+                              'below the 50-day SMA.'}
+PHASE_EV = ('Descriptive: these two conditions matched chart reads on blind charts (9 of 9 and 7 of 10; small samples). '
+            'They sort charts; they are not a tested edge.')
+
+
+def phase_cell(r):
+    """8.19.0: (html, sort key) for the Phase column. '—' when neither condition holds or the scan predates 8.19.0.
+    Sort: At highs first (most recent high first), Breaking down last (most recent low last)."""
+    ph = _s(r.get('phase'))
+    if ph not in PHASE_COL:
+        return '<span style="color:#6e675f;">—</span>', 0
+    hi = ph == 'At highs'
+    age = r.get('hi252_age' if hi else 'lo60_age')
+    when = '' if _nan(age) else (' today' if int(float(age)) == 0 else f' {int(float(age))} sessions ago')
+    cl, s50 = r.get('close'), r.get('sma50')
+    m50 = '' if _nan(cl) or _nan(s50) or not float(s50) else \
+        f' Close {float(cl) / float(s50) - 1:+.1%} vs the 50-day.'
+    tip = (PHASE_TIP[ph] + (f' Last new {"high" if hi else "low"}{when}.' if when else '') + m50 + ' ' + PHASE_EV)
+    key = (2 if hi else -2) + (0 if _nan(age) else (20 - float(age)) / 100 * (1 if hi else -1))
+    return f'<span title="{_e(tip)}">{chip(ph, PHASE_COL[ph], True)}</span>', round(key, 3)
+
+
+def phase_mask(df: pd.DataFrame, opt: str) -> pd.Series:
+    """8.19.0: rows of the Phase filter (Any / At highs / Breaking down / Neither). No phase column: none match."""
+    if 'phase' not in df.columns:
+        return pd.Series(opt in ('Any', 'Neither'), index=df.index)
+    ph = df['phase'].fillna('').astype(str)
+    if opt in PHASE_COL:
+        return ph == opt
+    if opt == 'Neither':
+        return ~ph.isin(list(PHASE_COL))
+    return pd.Series(True, index=df.index)
+
+
+def phase_counts_html(n_uni: int, hi_u: int, bd_u: int, n_mom: int, hi_m: int, bd_m: int) -> str:
+    """8.19.0: one line under the scanner header: Phase counts in the universe and on the momentum list."""
+    a_u, b_u = chip(f'At highs {hi_u:,}', TEAL, True), chip(f'Breaking down {bd_u:,}', ORANGE, True)
+    a_m, b_m = chip(f'{hi_m:,}', TEAL, True), chip(f'{bd_m:,}', ORANGE, True)
+    tip = PHASE_TIP['At highs'] + ' ' + PHASE_TIP['Breaking down'] + ' ' + PHASE_EV
+    return (f'<div style="font-size:0.78rem;color:#a89f95;margin:-2px 0 8px 0;" title="{_e(tip)}">Phase &nbsp;{a_u} '
+            f'{b_u} of {n_uni:,} in the universe · {a_m} {b_m} of {n_mom:,} on the momentum list &nbsp;'
+            + ev('Descriptive') + '</div>')
+
+
+HEAD = [('Ticker', 'l'), ('Heat', 'c'), ('Sector', 'l'), ('Close', ''), ('% 52W Hi', ''), ('Phase', 'c'), ('RS label (held)', 'l'),
         ('RS 3M', ''), ('RS 1M', ''), ('RS rtg', ''), ('Ext vs SMA50', ''), ('Momentum', 'c'), ('5-day', ''), ('RVOL', ''), ('Growth', 'c'),
         ('EPS QoQ', ''), ('Setup', 'l'), ('Squeeze', 'c'), ('Base / pivot', 'l'), ('Breakout', 'c'), ('Earnings', ''),
         ('Industry (rank · state)', 'l')]
@@ -426,7 +477,7 @@ CSS = """
 <style>
 body{margin:0;background:transparent;font-family:Barlow,system-ui,sans-serif;}
 .wrap{overflow-x:auto;}
-table{width:100%;border-collapse:collapse;min-width:1410px;}
+table{width:100%;border-collapse:collapse;min-width:1490px;}
 th{background:#2a2724;color:#a89f95;font-size:0.70rem;font-weight:600;padding:7px 6px;text-align:right;white-space:nowrap;cursor:pointer;user-select:none;position:sticky;top:0;}
 th.l,td.l{text-align:left;} th.c,td.c{text-align:center;}
 th:first-child,td:first-child{position:sticky;left:0;z-index:2;box-shadow:inset -1px 0 0 #2a2724;}
@@ -519,6 +570,8 @@ def _row(r, today, sec_label, sec_score, leader_hold, yf_to_sector, clickable=Fa
     cl_txt = '—' if _nan(cl) else '${:,.2f}'.format(float(cl))
     h += f'<td class="num" data-s="{_sv(cl)}">{cl_txt}</td>'
     h += f'<td class="num" data-s="{_sv(p52)}" style="color:{p52c};">{_pct(p52)}</td>'
+    ph_html, ph_sort = phase_cell(r)                # 8.19.0: Phase chip, next to % 52W Hi
+    h += f'<td class="c" data-s="{ph_sort}">{ph_html}</td>'
     h += f'<td class="l" data-s="{_sv(hs) * 1000 + (0 if _nan(days) else float(days))}">{rs_html}</td>'
     for k in ('rs_3m', 'rs_1m'):
         h += f'<td class="num" data-s="{_sv(r.get(k))}" style="color:{_col(r.get(k))};">{_pct(r.get(k))}</td>'
@@ -552,20 +605,21 @@ def _row(r, today, sec_label, sec_score, leader_hold, yf_to_sector, clickable=Fa
     return h
 
 
-# 8.7.2: the page shows all 21 columns (the ticker column stays fixed while scrolling); this list is kept for callers.
-# v6.4 (14 Nov 2026): 12 default columns in this order (page inventory, Fabio's choice): Ticker, Setup, Base / pivot,
-# Breakout, RS rtg, Ext vs SMA50, RVOL, Earnings, % 52W Hi, then Squeeze, Industry, Heat. "More columns" shows all 21.
-DEFAULT_COLS = [0, 15, 17, 18, 8, 9, 12, 19, 4, 16, 20, 1]
+# 8.7.2: the page shows all columns (22 from 8.19.0; the ticker column stays fixed while scrolling); this list is kept
+# for callers. v6.4 (14 Nov 2026): 12 default columns in this order (page inventory, Fabio's choice): Ticker, Setup,
+# Base / pivot, Breakout, RS rtg, Ext vs SMA50, RVOL, Earnings, % 52W Hi, then Squeeze, Industry, Heat; 8.19.0: Phase
+# after % 52W Hi (indices from 5 on moved up by one).
+DEFAULT_COLS = [0, 16, 18, 19, 9, 10, 13, 20, 4, 5, 17, 21, 1]
 
 
 def build_html(df: pd.DataFrame, sec_label: dict, sec_score: dict, leader_hold: dict, yf_to_sector: dict,
                clickable: bool = False, cols: list = None) -> str:
     """df: filtered scan rows. sec_label/sec_score: display sector -> held label / score.
     leader_hold: ticker -> industry ETF on the buy-leaders list whose top 10 holds it.
-    cols: indices into HEAD to show, in this order (None = all 21)."""
+    cols: indices into HEAD to show, in this order (None = all 22)."""
     today = pd.Timestamp.today().normalize()
     idx = list(range(len(HEAD))) if cols is None else list(cols)
-    css = CSS if cols is None else CSS.replace('min-width:1410px', 'min-width:%dpx' % max(700, 70 * len(idx)))
+    css = CSS if cols is None else CSS.replace('min-width:1490px', 'min-width:%dpx' % max(700, 70 * len(idx)))
     h = css + '<div class="wrap"><table id="mt"><thead><tr>'
     for i, k in enumerate(idx):
         lbl, cls = HEAD[k]

@@ -30,6 +30,7 @@ Used by scanner.py. Same definitions as the dashboard and the Epistruct studies:
   7 Nov 2026 (c): Deep dip / Deep rip scans (dashboard): ext200_atr = (close - SMA200) / ATR(14);
   off_lo252 = % of the close above the lowest close of the last 252 sessions (52-week low).
   8 Nov 2026: Deep dip / Deep rip are TRIGGERS (Deep_Dip study rules), not proximity (deep_dip_fields below).
+  8 Dec 2026 (MRS 8.19.0): Phase chip, At highs / Breaking down (phase_fields below); descriptive.
 """
 import logging
 import sys
@@ -55,7 +56,8 @@ FIELDS = ['held_score', 'held_label', 'held_trend', 'days_in_label', 'pending_la
           'above_sma200', 'sma50_above_sma200', 'ext_atr', 'ext_zone', 'sma50_slope5', 'mom_zone',
           'ret_5d', 'pullback', 'pct_52w', 'mom_list',
           'ext20_atr', 'sma20_slope5', 'short_list', 'pb_setup', 'rally_setup', 'adr_pct', 'avg_vol50',
-          'sma200_slope21', 'ext200_atr', 'off_lo252', 'ema21_above', 'ema10_above21']
+          'sma200_slope21', 'ext200_atr', 'off_lo252', 'ema21_above', 'ema10_above21',
+          'hi252_age', 'lo60_age', 'phase']                    # 8.19.0: Phase chip (phase_fields)
 # 8 Nov 2026: Deep dip (dd_) / Deep rip (dr_) triggers on the 200 and 250 SMA (TRADING DESK/Studies/Deep_Dip)
 DD_KEYS = ['trig', 'k', 'sma', 'days', 'entry', 'stop', 'risk_pct', 'rvol', 'slope21', 'watch', 'watch_atr']
 DD_FIELDS = [f'{p}_{k}' for p in ('dd', 'dr') for k in DD_KEYS]
@@ -274,11 +276,44 @@ def deep_dip_fields(df: pd.DataFrame, side: str = 'long', n_above: int = 20, max
         logger.warning(f'deep dip fields error: {e}')
     return out
 
+PHASE_HI_N, PHASE_LO_N, PHASE_WITHIN = 252, 60, 20       # 8.19.0: Phase chip (SA1 close-out, 8 Dec 2026)
+PHASE_HI_M50, PHASE_LO_M50 = 0.04, -0.05                # close vs SMA50: >= +4% (At highs), <= -5% (Breaking down)
+
+
+def phase_fields(c: pd.Series, s50: float, s200: float) -> dict:
+    """8.19.0 (8 Dec 2026): Phase chip, DESCRIPTIVE. The two exact conditions from the SA1 stage-analysis work that
+    matched the owner's reads on blind charts (set 2: 9 of 9 and 7 of 10; found after scoring, small samples):
+      At highs      = a new 252-session closing high within the last 20 sessions, close >= 4% above SMA50, SMA50 > SMA200
+      Breaking down = a new 60-session closing low within the last 20 sessions, close >= 5% below SMA50
+    No stage numbers, no 'within 10% of the high' limit (Fabio, 8 Dec). hi252_age / lo60_age = sessions since the last
+    new closing high / low (0 = today; NaN = none in the history). Same rules as SA1 22_phase_mockup_data.py (md5
+    5bc0babf): closes only; the 252-session high needs at least 126 sessions of history."""
+    out = {'hi252_age': np.nan, 'lo60_age': np.nan, 'phase': ''}
+    c = c.dropna()
+    if len(c) < PHASE_LO_N:
+        return out
+    newhi = (c >= c.rolling(PHASE_HI_N, min_periods=126).max()).to_numpy()
+    newlo = (c <= c.rolling(PHASE_LO_N).min()).to_numpy()
+    n = len(c) - 1
+    ih, il = np.flatnonzero(newhi), np.flatnonzero(newlo)
+    a_hi = float(n - ih[-1]) if len(ih) else np.nan
+    a_lo = float(n - il[-1]) if len(il) else np.nan
+    out.update({'hi252_age': a_hi, 'lo60_age': a_lo})
+    if not (s50 and s50 > 0):
+        return out
+    m50 = float(c.iloc[-1]) / s50 - 1
+    if a_hi < PHASE_WITHIN and m50 >= PHASE_HI_M50 and not np.isnan(s200) and s50 > s200:
+        out['phase'] = 'At highs'
+    elif a_lo < PHASE_WITHIN and m50 <= PHASE_LO_M50:
+        out['phase'] = 'Breaking down'
+    return out
+
+
 def momentum_fields(df: Optional[pd.DataFrame], spy_df: Optional[pd.DataFrame]) -> dict:
     """All momentum / trend / Ext-Mom fields for one stock. NaN / '' where history is too short."""
     out = {k: np.nan for k in FIELDS}
     out.update({'held_label': '', 'held_trend': '', 'pending_label': '', 'tag_1m': '', 'ext_zone': '',
-                'mom_zone': '', 'pullback': '', 'mom_list': False, 'above_sma200': False, 'sma50_above_sma200': False,
+                'mom_zone': '', 'pullback': '', 'phase': '', 'mom_list': False, 'above_sma200': False, 'sma50_above_sma200': False,
                 'short_list': False, 'pb_setup': '', 'rally_setup': '', 'p50_os': False})
     if df is None or spy_df is None or df.empty or 'Close' not in df.columns:
         return out
@@ -330,6 +365,7 @@ def momentum_fields(df: Optional[pd.DataFrame], spy_df: Optional[pd.DataFrame]) 
         e21 = c.ewm(span=21, adjust=False).mean(); e10 = c.ewm(span=10, adjust=False).mean()
         out['ema21_above'] = bool(p > float(e21.iloc[-1]))
         out['ema10_above21'] = bool(float(e10.iloc[-1]) > float(e21.iloc[-1]))
+        out.update(phase_fields(c, s50, s200))       # 8.19.0: Phase chip
         out.update(deep_dip_fields(df, 'long')); out.update(deep_dip_fields(df, 'short'))
         out['p50_os'], out['p50_rsi10'] = p50_oversold(df)
         out['low_5d'] = float(d['Low'].iloc[-5:].min()) if len(d) >= 5 else np.nan

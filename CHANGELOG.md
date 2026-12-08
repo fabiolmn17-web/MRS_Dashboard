@@ -7,6 +7,16 @@ Versions follow `docs/PROCESS.md`:
 
 The current version is in `VERSION` and in the page footer. Entries before 6.3.1 were reconstructed from the commit history and the project notes on 13 Nov 2026.
 
+## 8.19.0 · 2026-12-08 (Fabio 14:50 Berlin: "build it please, it is good to have it as visual cue"; close-out of the SA1 stage-analysis work)
+- **Phase chip in the scanner.** A new Phase column next to % 52W Hi, with two chips:
+  - **At highs** (teal): a new 52-week closing high within the last 20 sessions, the close at least 4% above the 50-day SMA, and the 50-day above the 200-day.
+  - **Breaking down** (orange): a new 60-session closing low within the last 20 sessions, and the close at least 5% below the 50-day.
+  - Hover a chip for its conditions, how many sessions ago the high or low was made, and the close vs the 50-day. Click the header to sort (At highs first).
+- **Counts** under the scanner header (universe and momentum list) and a **Phase filter** next to the theme filters: Any / At highs / Breaking down / Neither, with this scan's counts. It works on every scan, after the theme filter; the TradingView export follows it. The watchlist side panel and the ticker lookup show the chip too.
+- **Why these two:** they are what survived the stage-analysis work (SA1, 7 Dec). Full stage labels (1–4) matched chart reads on new blind charts only about 60% of the time; these two conditions matched when they fired (9 of 9 and 7 of 10; small samples, found after scoring). No stage numbers. No "within 10% of the high" limit (untested either way): a stock can show At highs while well off a high made a few sessions ago, and % 52W Hi sits next to the chip. DESCRIPTIVE: the chip sorts charts; it is not a tested edge.
+- **Scanner:** `StockScanner/momentum.py` writes three new columns (`hi252_age`, `lo60_age`, `phase`; `phase_fields`, the same rules as SA1's mock-up script). The chips appear after the next nightly scan or a manual run of the scanner workflow; until then the column shows "—", the filter is off and a line under the header says so.
+- Tests: new `test_phase_8190.py` (the cases, including a spike 14% off its high that still shows At highs; the same result as the SA1 mock-up rules on 400 random price paths; the momentum fields; the table column, its position and cell count; the filter and the counts line).
+
 ## 8.18.2 · 2026-12-03
 - **The daily update stores only sessions that have closed.** GitHub has been starting the scheduled run hours late (30 Nov 12.6 h, 1 Dec 19.5 h, 2 Dec not by the next morning). A run that landed while the next session was trading stored that session's live Yahoo bar as a row: 2 Dec was written at 11:57 ET with SPY 739.18, S&P 500 7,406.83, VIX 18.83 and volume 12.2M (closes 738.86, 7,401.26, 18.38, 22.1M), and no later run corrected it, because only new dates were appended. Before the open the same happened with the overnight VIX (1 Dec stored 21.32 before the open; close 19.26).
 - A session now counts as closed from 16:30 New York time (`pipeline.closed_session_cutoff`). Bars dated after that are not stored, and a stored row of a session that has not closed is dropped and stored again after the close. An early close (13:00 ET) is picked up by the next run.
