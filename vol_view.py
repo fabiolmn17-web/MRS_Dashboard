@@ -29,13 +29,16 @@ def merged(gl: dict = None, yh: dict = None) -> dict:
     gl = vol_core.load('gl') if gl is None else gl
     yh = vol_core.load('yahoo') if yh is None else yh
     out = dict(yh or {})
-    out.update(gl or {})
+    for k, s in (gl or {}).items():          # 8.19.1: Gamma Live wins unless its snapshot cannot be drawn and Yahoo's can
+        if vol_core.usable(s) or not vol_core.usable(out.get(k)):
+            out[k] = s
     return {k: out[k] for k in sorted(out)}
 
 
 def latest(snaps: dict):
-    """(today, previous) snapshots, or (None, None)."""
-    ks = [k for k in sorted(snaps) if snaps[k].get('term')]
+    """(today, previous) snapshots, or (None, None). 8.19.1: days that cannot be drawn (no IVs) are skipped, so the card
+    shows the latest drawable session with its date instead of an empty chart."""
+    ks = [k for k in sorted(snaps) if vol_core.usable(snaps[k])]
     if not ks:
         return None, None
     return snaps[ks[-1]], (snaps[ks[-2]] if len(ks) > 1 else None)
@@ -289,5 +292,5 @@ def read_html(today: dict, prev: dict = None, vix=None) -> str:
 
 
 def last_date(snaps: dict):
-    ks = [k for k in sorted(snaps) if snaps[k].get('term')]
+    ks = [k for k in sorted(snaps) if vol_core.usable(snaps[k])]          # 8.19.1: the data strip dates the drawable day
     return pd.Timestamp(ks[-1]) if ks else None

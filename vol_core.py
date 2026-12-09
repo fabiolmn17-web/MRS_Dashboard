@@ -146,6 +146,16 @@ def snapshot(w: pd.DataFrame, spot: float, day: str, src: str) -> dict:
                 term=tl, smiles=sm, event=clean(ev))
 
 
+def usable(snap: dict, min_term: int = 3) -> bool:
+    """8.19.1: a snapshot the Vol surface card can draw: at least 3 expiries with an ATM IV and one smile of 5+ strikes.
+    The Yahoo backup started after ~05:30 UTC finds chains without IVs; such days were stored (30 Nov, 2, 3, 7, 8 Dec
+    2026) and the card showed an empty chart."""
+    if not snap:
+        return False
+    n = sum(1 for r in (snap.get('term') or []) if fin(r.get('atm_iv')))
+    return n >= min_term and any(len(v) >= 5 for v in (snap.get('smiles') or {}).values())
+
+
 def store(snap: dict, src: str, path: Path = None) -> Path:
     path = path or FILES[src]
     data = {}

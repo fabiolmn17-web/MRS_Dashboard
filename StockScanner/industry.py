@@ -195,6 +195,51 @@ def fetch_top_holdings(etf: str, n: int = N_HOLDINGS) -> pd.DataFrame:
         return pd.DataFrame()
 
 
+def previous_holdings(path: Optional[Path] = None) -> Dict[str, pd.DataFrame]:
+    """8.19.1: the top-10 lists in the last saved holdings file, per ETF (ticker, name, weight, rank, holdings_asof).
+    Empty dict when the file is missing, unreadable or has no rows (the 9 Dec 2026 file held a header only)."""
+    path = path or HOLDINGS_CSV
+    try:
+        h = pd.read_csv(path)
+    except Exception:
+        return {}
+    if h.empty or not {'ETF', 'ticker'} <= set(h.columns):
+        return {}
+    if 'holdings_asof' not in h.columns:
+        h['holdings_asof'] = h['as_of'] if 'as_of' in h.columns else ''
+    for c in ('name', 'weight', 'rank'):
+        if c not in h.columns:
+            h[c] = np.nan if c != 'name' else ''
+    out = {}
+    for e, g in h.groupby('ETF'):
+        g = g.sort_values('rank') if g['rank'].notna().all() else g
+        out[str(e)] = g[['ticker', 'name', 'weight', 'rank', 'holdings_asof']].reset_index(drop=True)
+    return out
+
+
+def fill_missing_holdings(holdings: Dict[str, pd.DataFrame], prev: Dict[str, pd.DataFrame], today: str):
+    """8.19.1 (9 Dec 2026): that night Yahoo returned no holdings for any of the 44 ETFs and the run saved an empty file,
+    so every industry row lost its Momentum list / earnings / weakest-holdings columns. An ETF whose fetch comes back
+    empty now keeps its last saved top-10 list (holdings change slowly), with the date that list was fetched; fresh lists
+    carry today's date. Returns (holdings, fresh, carried, none): the filled dict and three lists of ETFs."""
+    out, fresh, carried, none = {}, [], [], []
+    for etf, h in holdings.items():
+        if h is not None and not h.empty:
+            h = h.copy()
+            h['holdings_asof'] = today
+            out[etf] = h
+            fresh.append(etf)
+        elif etf in prev and prev[etf] is not None and not prev[etf].empty:
+            p = prev[etf].copy()
+            p['holdings_asof'] = p['holdings_asof'].fillna('').astype(str).replace({'': 'earlier run', 'nan': 'earlier run'})
+            out[etf] = p
+            carried.append(etf)
+        else:
+            out[etf] = pd.DataFrame()
+            none.append(etf)
+    return out, fresh, carried, none
+
+
 def build_industry_tables(price_data: Dict[str, pd.DataFrame],
                           holdings: Dict[str, pd.DataFrame],
                           as_of: Optional[str] = None):
@@ -237,7 +282,8 @@ def build_industry_tables(price_data: Dict[str, pd.DataFrame],
             t = hr['ticker']
             df = price_data.get(t)
             row = {'ETF': etf, 'rank': int(hr['rank']), 'ticker': t,
-                   'name': hr.get('name', ''), 'weight': hr.get('weight', np.nan)}
+                   'name': hr.get('name', ''), 'weight': hr.get('weight', np.nan),
+                   'holdings_asof': hr.get('holdings_asof', '')}            # 8.19.1
             if df is not None and len(df) >= 2:
                 c = df['Close'].dropna()
                 rs = rs_calc.compute(df, spy_df)
@@ -271,6 +317,8 @@ def build_industry_tables(price_data: Dict[str, pd.DataFrame],
             row['as_of'] = as_of
             h_rows.append(row)
     holdings_df = pd.DataFrame(h_rows)
+    if holdings_df.empty:                     # 8.19.1: keep the columns, so the file never becomes a header-only stub
+        holdings_df = pd.DataFrame(columns=['ETF', 'rank', 'ticker', 'name', 'weight', 'holdings_asof', 'as_of'])
     return industries, holdings_df
 
 
@@ -282,11 +330,16 @@ def run_industry(verbose: bool = True):
 
     etfs = [etf for items in INDUSTRY_MAP.values() for etf, _ in items]
     log(f'[1/3] Top {N_HOLDINGS} holdings for {len(etfs)} industry ETFs...')
+    prev = previous_holdings()                 # 8.19.1: read before this run overwrites the file
     holdings = {}
     for etf in etfs:
         holdings[etf] = fetch_top_holdings(etf)
         log(f'  {etf}: {len(holdings[etf])} holdings')
         time.sleep(HOLDINGS_DELAY)
+    holdings, fresh, carried, none = fill_missing_holdings(holdings, prev, date.today().isoformat())
+    log(f'  holdings: {len(fresh)} ETFs fetched, {len(carried)} carried from the last saved file, {len(none)} without any')
+    if carried:
+        log(f'  WARNING: no holdings from the data source for {", ".join(carried)}: last saved lists kept')
 
     stock_tickers = sorted({t for h in holdings.values() if not h.empty for t in h['ticker']})
     all_tickers = sorted(set(etfs) | set(stock_tickers) | {'SPY'})

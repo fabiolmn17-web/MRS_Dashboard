@@ -263,6 +263,28 @@ def _strong_holdings(hold_df: pd.DataFrame, etf: str, n: int = 3) -> str:
     return ', '.join(f'<b>{_e(t)}</b>' for t in g['ticker'].head(n))
 
 
+def holdings_note(hold_df: pd.DataFrame) -> str:
+    """8.19.1: one muted line when the top-10 holdings file is empty (the columns that use it are blank) or when some
+    ETFs carry their list from an earlier run (the data source returned none). '' when every list is fresh."""
+    if hold_df is None or len(hold_df) == 0 or not {'ETF', 'ticker'} <= set(hold_df.columns):
+        return ('<div class="note" style="font-size:0.76rem;color:#f4a062;margin:0 0 6px 0;">Top-10 holdings: none in '
+                'the latest nightly file (the data source returned none), so the holdings columns are blank until the '
+                'next run.</div>')
+    if 'holdings_asof' not in hold_df.columns:
+        return ''
+    a = hold_df.groupby('ETF')['holdings_asof'].first().fillna('').astype(str)
+    run = (hold_df['as_of'].dropna().astype(str).max() if 'as_of' in hold_df.columns and hold_df['as_of'].notna().any()
+           else max(a.tolist()))                                  # the run date; every list carried still shows
+    newest = run
+    old = sorted(e for e, v in a.items() if v != run)
+    if not old:
+        return ''
+    when = sorted(set(a[old].tolist()))
+    return (f'<div class="note" style="font-size:0.76rem;color:#a89f95;margin:0 0 6px 0;">Top-10 holdings carried from '
+            f'an earlier run ({_e(", ".join(when))}) for {len(old)} of {len(a)} ETFs: the data source returned none for '
+            f'them on {_e(newest)}.</div>')
+
+
 def _earn_soon(hold_df: pd.DataFrame, etf: str, days: int = 10) -> str:
     """Top-10 holdings of this ETF reporting within `days` calendar days (from the nightly job)."""
     if hold_df is None or len(hold_df) == 0 or 'next_earnings' not in hold_df.columns:
@@ -300,6 +322,7 @@ def leaders_html(short: pd.DataFrame, light: dict, hold_df: pd.DataFrame = None,
              'month (not significant); holding them as a group did not beat SPY in the 2008–2026 replay.')
     h += (f'<div class="note" style="font-size:0.80rem;color:#e8dccb;margin:-2px 0 4px 0;">{_e(light_detail(light))}</div>'
           f'<div class="note" style="font-size:0.80rem;color:#e8dccb;margin:0 0 8px 0;">{_e(_look)}</div>')
+    h += holdings_note(hold_df)                                                       # 8.19.1
     if short is None or len(short) == 0:
         h += ('<div class="note" style="font-size:0.78rem;">No industry ETF passes the filter today '
               '(structural leader, or outperforming with 3M stronger than 6M).</div></div>')
@@ -561,6 +584,7 @@ def avoid_html(lag: pd.DataFrame, hold_df: pd.DataFrame = None, crash: bool = Fa
     else:
         h = CSS + LIST_CSS + ('<div class="ld" style="margin-top:14px;"><div class="hdr"><span class="ttl" style="color:#f4a062;">'
                    'Avoid: laggards — don\'t buy them for a catch-up outside the dip window</span>' + ev('Tested') + '</div><div>')
+    h += holdings_note(hold_df)                                                       # 8.19.1
     if lag is None or len(lag) == 0:
         h += '<div class="note" style="font-size:0.78rem;">No industry passes the laggard filter today.</div></div></div>'
         return h.replace('\n', ' ')

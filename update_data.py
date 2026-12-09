@@ -166,11 +166,11 @@ def main():
         if pd.Timestamp(vday) > cutoff:                                                    # 8.18.2
             raise RuntimeError(f'session {vday} still trading, chain is live')
         vsnap = vol_core.snapshot(vw, vspot, vday, 'yahoo')
-        if vsnap['term']:
+        if vol_core.usable(vsnap):                                                     # 8.19.1 (was: any expiry)
             vol_core.store(vsnap, 'yahoo')
             print(f"  Vol surface (Yahoo) {vday}: SPY {vspot:.2f}, {len(vsnap['term'])} expiries")
         else:
-            print(f'  Vol surface (Yahoo) skipped: no usable expiries on {vday}')
+            print(f'  Vol surface (Yahoo) skipped: no implied vols in the chain for {vday} (quotes not available yet)')
     except Exception as e:
         print(f'  Vol surface (Yahoo) skipped: {e}')
 
