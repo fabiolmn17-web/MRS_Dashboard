@@ -1,10 +1,13 @@
 """
 internals_view.py — Market internals section (MRS 8.20.0, 9 Dec 2026)
 =======================================================================
-Twelve like-for-like pairs in four groups of three tiles, a window switch (6 months / 2 years / all history) and the
+Twelve like-for-like pairs in four groups of three tiles, a window switch (6 months / 1 year / 3 years / all history) and the
 participation chart. Data: StockScanner/output/internals_history.csv (stocks; backfill + nightly scan) and
 internals_groups.csv (industries, sectors), both from StockScanner/internals.py. Design v1 (frozen 9 Dec 2026).
 Descriptive: breadth, not a tested signal; nothing here feeds the stance.
+8.20.1 (9 Dec 2026): SPY in the chart and the read line comes from the app's own daily SPY frame (the card's split-only
+prices) up to the latest close, so SPY's position is current even when the breadth log is behind; the stretch the log has
+not reached yet is marked on the chart.
 """
 from pathlib import Path
 from typing import Optional
@@ -22,8 +25,8 @@ T = atn_brand.T
 TEAL, ORANGE, COPPER, INK, MUTED, LINE = T['right'], T['left'], T['copper'], T['ink'], T['muted'], T['line']
 TILE = ui.T['tile']
 
-WINDOWS = {'6 months': 126, '2 years': 504, 'All history': None}
-DEFAULT_WINDOW = '2 years'
+WINDOWS = {'6 months': 126, '1 year': 252, '3 years': 756, 'All history': None}   # 8.20.1 (Fabio): was 6M / 2Y / all
+DEFAULT_WINDOW = '1 year'
 SMOOTH = 10            # sparkline of the daily pairs: 10-session average of the net (same rule, readable)
 SPARK_MAX = 360        # sparkline points (longer windows are thinned)
 
@@ -90,6 +93,53 @@ def window(df: Optional[pd.DataFrame], label: str) -> Optional[pd.DataFrame]:
         return None
     n = WINDOWS.get(label, WINDOWS[DEFAULT_WINDOW])
     return df if n is None else df.iloc[-n:]
+
+
+def live_spy(spy_src) -> Optional[pd.Series]:
+    """8.20.1: SPY daily closes from the app's card frame (DataFrame with Close / close, or a Series), naive dates. None
+    when missing or shorter than 221 sessions (the 200-day and its 20-session slope need them)."""
+    try:
+        if spy_src is None or len(spy_src) == 0:
+            return None
+        s = spy_src
+        if isinstance(s, pd.DataFrame):
+            col = 'Close' if 'Close' in s.columns else ('close' if 'close' in s.columns else None)
+            if col is None:
+                return None
+            s = s[col]
+        idx = pd.DatetimeIndex(pd.to_datetime(s.index))
+        idx = (idx.tz_localize(None) if idx.tz is not None else idx).normalize()
+        s = pd.Series(pd.to_numeric(pd.Series(s.to_numpy()), errors='coerce').to_numpy(dtype=float), index=idx)
+        s = s[~s.index.duplicated(keep='last')].dropna().sort_index()
+        return s if len(s) >= 221 else None
+    except Exception as e:
+        print(f'[internals] live SPY: {e}')
+        return None
+
+
+def spy_state(s: pd.Series) -> pd.DataFrame:
+    """Close, 200-day and the framework's 200-day filter (1 = ON: close > SMA200 and SMA200 above its level 20 sessions
+    earlier), the same rule as StockScanner/internals.spy_columns."""
+    sma = s.rolling(200).mean()
+    on = ((s > sma) & (sma > sma.shift(20))).astype(float).where(sma.shift(20).notna())
+    return pd.DataFrame({'spy': s, 'spy_sma200': sma, 'spy_filter': on})
+
+
+def spy_frame(x: pd.DataFrame, spy_live=None) -> Optional[pd.DataFrame]:
+    """SPY columns for the chart over the window of x: the app's live SPY where it has a full 200-day and slope, the
+    log's SPY before that (long windows), extended past the log's last session to the latest live close."""
+    cols = ['spy', 'spy_sma200', 'spy_filter']
+    logged = x[cols] if all(c in x.columns for c in cols) else None
+    s = live_spy(spy_live)
+    if s is None:
+        return logged
+    st = spy_state(s).dropna(subset=['spy_filter'])
+    st = st[st.index >= x.index[0]]
+    if not len(st):
+        return logged
+    if logged is not None:
+        st = pd.concat([logged[logged.index < st.index[0]], st])
+    return st
 
 
 def _src(p, H, G):
@@ -225,8 +275,9 @@ def tile_html(p: dict, d: Optional[dict], win: str, main_date=None) -> str:
 <div class="mi-foot"><span>{foot_l}</span><span>{foot_r}</span></div></div>'''
 
 
-def read_line(H: pd.DataFrame, G: Optional[pd.DataFrame], win: str) -> str:
-    """One computed line, impersonal: the 200-day share and its percentile, 52-week highs vs lows, the lists, SPY."""
+def read_line(H: pd.DataFrame, G: Optional[pd.DataFrame], win: str, spy_live=None) -> str:
+    """One computed line, impersonal: the 200-day share and its percentile, 52-week highs vs lows, the lists, SPY.
+    8.20.1: SPY's position is taken at the latest live close (dated when it is later than the log)."""
     r = H.iloc[-1]
     n = float(r['n'])
     p200 = [p for p in PAIRS if p['k'] == 'm200'][0]
@@ -235,10 +286,17 @@ def read_line(H: pd.DataFrame, G: Optional[pd.DataFrame], win: str) -> str:
              f'200-day (net {d200["net"]:+.1f} pts, pctl {d200["pct"]:.0f} in {win.lower()})',
              f'new 52-week closing highs {int(r["nh"])} vs lows {int(r["nl"])}',
              f'momentum list {int(r["ml"])} vs weakness list {int(r["wl"])}']
-    if np.isfinite(r.get('spy', np.nan)) and np.isfinite(r.get('spy_sma200', np.nan)):
-        side = 'above' if r['spy'] > r['spy_sma200'] else 'below'
-        filt = '' if not np.isfinite(r.get('spy_filter', np.nan)) else f', 200-day filter {"ON" if r["spy_filter"] >= 1 else "OFF"}'
-        parts.append(f'SPY {side} its own 200-day{filt}')
+    rr, when = r, H.index[-1]
+    s = live_spy(spy_live)
+    if s is not None:
+        st = spy_state(s).dropna(subset=['spy_sma200'])
+        if len(st):
+            rr, when = st.iloc[-1], st.index[-1]
+    if np.isfinite(rr.get('spy', np.nan)) and np.isfinite(rr.get('spy_sma200', np.nan)):
+        side = 'above' if rr['spy'] > rr['spy_sma200'] else 'below'
+        filt = '' if not np.isfinite(rr.get('spy_filter', np.nan)) else f', 200-day filter {"ON" if rr["spy_filter"] >= 1 else "OFF"}'
+        dated = f' on {pd.Timestamp(when):%d %b}:' if pd.Timestamp(when) > pd.Timestamp(H.index[-1]) else ''
+        parts.append(f'SPY{dated} {side} its own 200-day{filt}')
     return '; '.join(parts) + '.'
 
 
@@ -261,11 +319,11 @@ def stamp_html(H: pd.DataFrame, scan_through=None) -> str:
     return h
 
 
-def section_html(H: pd.DataFrame, G: Optional[pd.DataFrame], win: str, ind_df=None, scan_through=None) -> str:
+def section_html(H: pd.DataFrame, G: Optional[pd.DataFrame], win: str, ind_df=None, scan_through=None, spy_live=None) -> str:
     """Read line, evidence tag, stamp and the twelve tiles in four groups."""
     main_date = H.index[-1]
     out = [css(),
-           f'<div class="mi-read">{read_line(H, G, win)} &nbsp;'
+           f'<div class="mi-read">{read_line(H, G, win, spy_live)} &nbsp;'
            + ui.tag('Descriptive · breadth, not a tested signal; ST2 not run') + '</div>',
            stamp_html(H, scan_through), '<div class="mi-groups">']
     for g in GROUPS:
@@ -320,19 +378,27 @@ def _runs(mask: pd.Series):
     return runs
 
 
-def figure(H: pd.DataFrame, win: str, height: int = 560) -> go.Figure:
+def figure(H: pd.DataFrame, win: str, height: int = 560, spy_live=None) -> go.Figure:
     """SPY with the 200-day filter OFF shaded; net 52-week highs minus lows within 20 sessions; % above the 200-day and
-    the 50-day. One time axis, the selected window."""
+    the 50-day. One time axis, the selected window. 8.20.1: SPY runs to the latest live close; the stretch the breadth
+    log has not reached yet is shaded grey and labelled."""
     x = window(H, win)
     n = x['n'].astype(float).replace(0, np.nan)
     fig = make_subplots(rows=3, cols=1, shared_xaxes=True, vertical_spacing=0.045, row_heights=[0.36, 0.32, 0.32])
-    if 'spy' in x.columns and x['spy'].notna().any():
-        fig.add_trace(go.Scatter(x=x.index, y=x['spy'], line=dict(color=COPPER, width=1.6), name='SPY'), 1, 1)
-        fig.add_trace(go.Scatter(x=x.index, y=x['spy_sma200'], line=dict(color=MUTED, width=1, dash='dot'),
+    sp = spy_frame(x, spy_live)
+    if sp is not None and sp['spy'].notna().any():
+        fig.add_trace(go.Scatter(x=sp.index, y=sp['spy'], line=dict(color=COPPER, width=1.6), name='SPY'), 1, 1)
+        fig.add_trace(go.Scatter(x=sp.index, y=sp['spy_sma200'], line=dict(color=MUTED, width=1, dash='dot'),
                                  name='SPY 200-day'), 1, 1)
-        off = x['spy_filter'].notna() & (x['spy_filter'] < 1)
+        off = sp['spy_filter'].notna() & (sp['spy_filter'] < 1)
         for a, b in _runs(off):
             fig.add_vrect(x0=a, x1=b, fillcolor=ORANGE, opacity=0.08, line_width=0, row=1, col=1)
+        lr = sp.dropna(subset=['spy']).iloc[-1]
+        if np.isfinite(lr['spy_sma200']):
+            fig.add_annotation(x=0.005, xref='x domain', y=0.98, yref='y domain',
+                               text=f"SPY {sp.dropna(subset=['spy']).index[-1]:%d %b} {lr['spy']:.2f} · 200-day {lr['spy_sma200']:.2f}",
+                               showarrow=False, xanchor='left', yanchor='top', font=dict(color=COPPER, size=11),
+                               bgcolor='rgba(22,21,20,0.85)')
     nhl = (x['nh20'] - x['nl20']) / n * 100
     for part, clr, show in ((nhl.clip(lower=0), TEAL, True), (nhl.clip(upper=0), ORANGE, False)):
         fig.add_trace(go.Scatter(x=x.index, y=part, fill='tozeroy', mode='lines', line=dict(color=clr, width=0.8),
@@ -357,6 +423,13 @@ def figure(H: pd.DataFrame, win: str, height: int = 560) -> go.Figure:
                 fig.add_vline(x=scn[0], line=dict(color=MUTED, width=1, dash='dot'), row=r, col=1)
             fig.add_annotation(x=scn[0], y=1, yref='paper', text='nightly scan from here', showarrow=False, xanchor='left',
                                xshift=4, yanchor='bottom', font=dict(color=MUTED, size=10.5))
+    if sp is not None and len(sp) and sp.index[-1] > last:            # 8.20.1: breadth log behind SPY
+        for r in (2, 3):
+            fig.add_vrect(x0=last, x1=sp.index[-1], fillcolor=MUTED, opacity=0.12, line_width=0, row=r, col=1)
+            fig.add_vline(x=last, line=dict(color=ORANGE, width=1, dash='dot'), row=r, col=1)
+        fig.add_annotation(x=last, y=1, yref='y2 domain', text=f'breadth logged to {last:%d %b} · SPY to {sp.index[-1]:%d %b}',
+                           showarrow=False, xanchor='right', xshift=-4, yanchor='top', font=dict(color=ORANGE, size=11),
+                           bgcolor='rgba(22,21,20,0.85)')
     tpl = 'plotly_dark+atn' if 'atn' in pio.templates else 'plotly_dark'
     fig.update_layout(template=tpl, height=height, margin=dict(l=56, r=48, t=26, b=28), showlegend=True, bargap=0,
                       legend=dict(orientation='h', y=1.06, x=0, font=dict(size=11)), paper_bgcolor=TILE, plot_bgcolor=TILE,

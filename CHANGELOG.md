@@ -7,6 +7,13 @@ Versions follow `docs/PROCESS.md`:
 
 The current version is in `VERSION` and in the page footer. Entries before 6.3.1 were reconstructed from the commit history and the project notes on 13 Nov 2026.
 
+## 8.20.1 · 2026-12-09 (Fabio 14:07 Berlin: "in this chart SPY is above the 200sma")
+- **Market internals chart: SPY is current even when the breadth log is behind.** The chart ended at the last logged session (12 Nov), when SPY was still above its 200-day; SPY closed below it on 4 Dec. SPY, its 200-day and the filter-OFF shading now come from the app's own daily SPY prices (the card's split-only frame) up to the latest close. The stretch the breadth log has not reached yet is shaded grey in the two breadth panels and labelled ("breadth logged to 12 Nov · SPY to 8 Dec"), and the latest close and 200-day are written at the end of the SPY line. In the all-history window the log's SPY fills the years before the app's 10-year frame.
+- **Read line:** SPY's position is the latest close's, dated when it is later than the breadth ("SPY on 08 Dec: below its own 200-day, 200-day filter OFF"); the breadth figures keep their own date.
+- **Window switch:** 6 months, 1 year (default), 3 years, all history (was 6 months, 2 years, all history; Fabio, 9 Dec 14:18).
+- **No session still trading in the log:** the nightly append and the industries / sectors history drop any bar later than the last completed session (the scanner already did this for stock prices; the industries / sectors download did not).
+- Tests: new `test_internals_8201.py` (7: the live frame, the dated read line, SPY to the latest close with the gap marked, no gap when up to date, no session after the last closed one in the stock rows and in the groups, the app wiring); two 8.20.0 tests now use the log as of 12 Nov, so they do not depend on how far the nightly runs have written.
+
 ## 8.20.0 · 2026-12-09 (Fabio 13:11 Berlin: design freeze for the breadth section, "all of it")
 - **New section: Market internals**, in the Market detail fold after Sectors and industries.
   - **Twelve breadth pairs.** Each applies the same rule to the strong side and the weak side, over the same universe, on the same session:

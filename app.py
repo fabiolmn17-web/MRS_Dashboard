@@ -1195,9 +1195,9 @@ with st.expander('Market detail: levels and changes, SPY / QQQ tickets, leaders,
             _mi_through = None
             if _scan_df is not None and len(_scan_df) and 'data_through' in _scan_df.columns:
                 _mi_through = _scan_df['data_through'].iloc[0]
-            st.markdown(internals_view.section_html(_mi_H, _mi_G, _mi_win, ind_df=_ind_df, scan_through=_mi_through),
+            st.markdown(internals_view.section_html(_mi_H, _mi_G, _mi_win, ind_df=_ind_df, scan_through=_mi_through, spy_live=_eg_src),
                         unsafe_allow_html=True)
-            st.plotly_chart(internals_view.figure(_mi_H, _mi_win), use_container_width=True,
+            st.plotly_chart(internals_view.figure(_mi_H, _mi_win, spy_live=_eg_src), use_container_width=True,   # 8.20.1
                             config={'displayModeBar': False})
             with st.expander('How the internals are built', expanded=False):
                 st.markdown(internals_view.notes_html(_mi_H, _mi_G), unsafe_allow_html=True)

@@ -188,8 +188,21 @@ def _write(d: pd.DataFrame, path: Path, cols) -> None:
     tmp.replace(path)
 
 
-def scan_rows(price_data: Dict[str, pd.DataFrame], tickers: Iterable[str], spy_df: pd.DataFrame) -> pd.DataFrame:
-    """The pairs for every session of the scanner's download (src = 'scan'), dates as a column."""
+def _last_closed(last_ok=None):
+    """8.20.1: the last completed NYSE session (scanner.expected_session); None when it cannot be computed."""
+    if last_ok is not None:
+        return pd.Timestamp(last_ok).normalize()
+    try:
+        from .scanner import expected_session
+        e = pd.Timestamp(expected_session())
+        return (e.tz_localize(None) if e.tz is not None else e).normalize()
+    except Exception:
+        return None
+
+
+def scan_rows(price_data: Dict[str, pd.DataFrame], tickers: Iterable[str], spy_df: pd.DataFrame, last_ok=None) -> pd.DataFrame:
+    """The pairs for every session of the scanner's download (src = 'scan'), dates as a column. 8.20.1: sessions after the
+    last completed one (a session still trading) are dropped, whatever the download returned."""
     tick = [t for t in tickers if t not in ('SPY', 'QQQ')]
     f = frames(price_data, tick)
     c = f['Close']
@@ -198,6 +211,9 @@ def scan_rows(price_data: Dict[str, pd.DataFrame], tickers: Iterable[str], spy_d
     spy = pd.Series(spy_df['Close'].to_numpy(dtype=float), index=_norm_index(spy_df.index))
     spy = spy[~spy.index.duplicated(keep='last')]
     c = c[c.index.isin(spy.index)]
+    lc = _last_closed(last_ok)
+    if lc is not None:
+        c = c[c.index <= lc]
     # a gap in the past carries the last close for up to 3 sessions; never on the last session (a missing last bar
     # means the name is not in that session's universe)
     if len(c) > 1:
@@ -287,7 +303,7 @@ def _yahoo_closes(tickers):
 
 
 def update_groups(industry_etfs: Iterable[str], sector_etfs: Iterable[str] = SECTOR_ETFS, path: Optional[Path] = None,
-                  log: Callable = print, download: Optional[Callable] = None) -> int:
+                  log: Callable = print, download: Optional[Callable] = None, last_ok=None) -> int:
     """Nightly hook (industry job): full history of the ETFs and SPY, recomputed and rewritten. Keeps the old file when
     SPY or more than a fifth of the ETFs did not download. Returns the number of sessions written."""
     path = Path(path) if path else GROUPS_CSV
@@ -296,6 +312,9 @@ def update_groups(industry_etfs: Iterable[str], sector_etfs: Iterable[str] = SEC
     cl = (download or _yahoo_closes)(tick)
     cl.index = _norm_index(cl.index)
     cl = cl[~cl.index.duplicated(keep='last')].sort_index()
+    lc = _last_closed(last_ok)                              # 8.20.1: no bar of a session still trading
+    if lc is not None:
+        cl = cl[cl.index <= lc]
     got = [t for t in tick if t in cl.columns and cl[t].notna().sum() > 260]
     if 'SPY' not in got or len(got) < 0.8 * len(tick):
         log(f'  internals groups WARNING: {len(got)} of {len(tick)} ETFs downloaded'

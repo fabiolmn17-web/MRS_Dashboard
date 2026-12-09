@@ -186,13 +186,20 @@ def test_backfill_file():
     assert G is not None and G['sec_n'].iloc[-1] == 11
 
 
+def _as_of_12nov(H, G):
+    """8.20.1: the log and the groups as they stood before the first nightly scan rows, so these tests do not depend
+    on how far the nightly runs have written."""
+    return H.loc[:'2026-11-12'], G.loc[:'2026-12-04'].assign(ind_n=np.nan, ind_ld=np.nan, ind_lg=np.nan)
+
+
 # ── the view ───────────────────────────────────────────────────────────────────────────────────────────────────
 def test_section_html_and_window():
     H, G = iv.load(OUT / 'internals_history.csv', OUT / 'internals_groups.csv')
+    H, G = _as_of_12nov(H, G)
     ind = pd.read_csv(OUT / 'industry_rs.csv')
-    for w, n in (('6 months', 126), ('2 years', 504), ('All history', len(H))):
+    for w, n in (('6 months', 126), ('1 year', 252), ('3 years', 756), ('All history', len(H))):
         assert len(iv.window(H, w)) == n
-    html = iv.section_html(H, G, '2 years', ind_df=ind, scan_through='2026-12-08')
+    html = iv.section_html(H, G, '1 year', ind_df=ind, scan_through='2026-12-08')
     assert html.count('class="mi-tile"') == 12 and len(iv.PAIRS) == 12
     for g in iv.GROUPS:
         assert g.upper() in html.upper()
@@ -203,16 +210,17 @@ def test_section_html_and_window():
     notes = iv.notes_html(H, G)
     for p in iv.PAIRS:
         assert iv.ui.e(p['t']) in notes
-    assert iv.DEFAULT_WINDOW == '2 years'
+    assert iv.DEFAULT_WINDOW == '1 year'
 
 
 def test_tile_data_and_pctile():
     H, G = iv.load(OUT / 'internals_history.csv', OUT / 'internals_groups.csv')
+    H, G = _as_of_12nov(H, G)
     p = [x for x in iv.PAIRS if x['k'] == 'm200'][0]
-    d = iv.tile_data(H, G, p, '2 years')
+    d = iv.tile_data(H, G, p, '1 year')
     r = H.iloc[-1]
     assert d['hi'] == r['a200'] and d['lo'] == r['b200'] and abs(d['net'] - (r['a200'] - r['b200']) / r['n'] * 100) < 1e-9
-    assert len(d['series']) == 504 and 0 <= d['pct'] <= 100
+    assert len(d['series']) == 252 and 0 <= d['pct'] <= 100
     assert iv.pctile(pd.Series([1, 2, 3, 4]), 3) == 75.0
     sec = iv.tile_data(H, G, [x for x in iv.PAIRS if x['k'] == 'sec'][0], '6 months')
     assert sec['n'] == 11 and sec['hist']
