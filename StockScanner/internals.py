@@ -39,7 +39,9 @@ FIRST_SCAN = 0.75                     # nightly, first scan rows after the panel
 MAX_NEW = 60                          # nightly: at most this many new sessions per run
 
 COUNT_COLS = ['n', 'nh', 'nl', 'nh20', 'nl20', 'a50', 'b50', 'a200', 'b200', 'gx', 'dx', 'x_up', 'x_dn',
-              'ph_hi', 'ph_lo', 'ld', 'lg', 'ml', 'wl', 'adv', 'dec', 'upv', 'dnv', 'totv']
+              'ph_hi', 'ph_lo', 'ld', 'lg', 'ml', 'wl', 'adv', 'dec', 'upv', 'dnv', 'totv', 'uvn', 'dvn']
+FILL_COLS = ('uvn', 'dvn')            # 8.21.0: columns added after the log started; the nightly fills their gaps
+FILL_N_TOL = 0.02                     # ... only where the recomputed universe is within 2% of the logged one
 SPY_COLS = ['spy', 'spy_sma200', 'spy_filter']
 HIST_COLS = ['date', 'src'] + COUNT_COLS + SPY_COLS
 GROUP_COLS = ['date', 'ind_n', 'ind_ld', 'ind_lg', 'sec_n', 'sec_a200', 'sec_b200']
@@ -134,6 +136,10 @@ def stock_counts(c: pd.DataFrame, h: pd.DataFrame, lo: pd.DataFrame, v: pd.DataF
     out['upv'] = v.where(up & elig).sum(axis=1).round().astype('int64')
     out['dnv'] = v.where(dn & elig).sum(axis=1).round().astype('int64')
     out['totv'] = v.where(elig).sum(axis=1).round().astype('int64')
+    # 8.21.0: stocks up / down on volume (closed up / down with more volume than the session before; DeepVue-style count)
+    vprev = v.shift(1)
+    more = (v > vprev) & (vprev > 0)
+    out['uvn'], out['dvn'] = E(up & more), E(dn & more)
     return out
 
 
@@ -266,10 +272,52 @@ def append_new(rows: pd.DataFrame, path: Optional[Path] = None, log: Callable = 
     return len(new)
 
 
+def fill_missing(rows: pd.DataFrame, path: Optional[Path] = None, cols=FILL_COLS, log: Callable = print) -> int:
+    """8.21.0: fill the empty cells of columns added after a session was logged (FILL_COLS) from freshly computed rows of
+    the same sessions. Only empty cells are written (logged values never change), and only where the recomputed
+    universe is within FILL_N_TOL of the logged one. Returns the number of sessions filled."""
+    path = Path(path) if path else HISTORY_CSV
+    if rows is None or not len(rows) or not path.exists():
+        return 0
+    old = read_history(path)
+    for c in cols:
+        if c not in old.columns:
+            old[c] = np.nan
+    need = old[list(cols)].isna().any(axis=1)
+    if not need.any():
+        return 0
+    r = rows.copy()
+    r['date'] = pd.to_datetime(r['date'])
+    r = r.drop_duplicates('date', keep='last').set_index('date')
+    done = 0
+    for i in old.index[need]:
+        d = pd.Timestamp(old.at[i, 'date'])
+        if d not in r.index:
+            continue
+        n_old, n_new = float(old.at[i, 'n']), float(r.at[d, 'n'])
+        if n_old <= 0 or abs(n_new - n_old) > FILL_N_TOL * n_old:
+            continue
+        for c in cols:
+            if pd.isna(old.at[i, c]) and c in r.columns and pd.notna(r.at[d, c]):
+                old.at[i, c] = r.at[d, c]
+        done += 1
+    if done:
+        _write(old, path, HIST_COLS)
+        log(f'  internals: {done} logged session(s) filled for {", ".join(cols)}')
+    return done
+
+
 def update_from_scan(price_data: Dict[str, pd.DataFrame], tickers: Iterable[str], spy_df: pd.DataFrame,
                      path: Optional[Path] = None, log: Callable = print) -> int:
-    """Nightly hook (scanner.run_scan): compute the pairs over the downloaded universe and append the new sessions."""
-    return append_new(scan_rows(price_data, tickers, spy_df), path, log)
+    """Nightly hook (scanner.run_scan): compute the pairs over the downloaded universe and append the new sessions;
+    8.21.0: then fill the empty cells of columns added later (FILL_COLS) for sessions already in the log."""
+    rows = scan_rows(price_data, tickers, spy_df)
+    n = append_new(rows, path, log)
+    try:
+        fill_missing(rows, path, log=log)
+    except Exception as e:                                       # never fail the scan over the fill
+        log(f'  internals fill WARNING: {e}')
+    return n
 
 
 # ── industries and sectors ─────────────────────────────────────────────────────────────────────────────────────

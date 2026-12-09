@@ -108,7 +108,7 @@ def main():
                     hist[k] = hist[k].astype(object)
                 hist.loc[mask, k] = v
             print(f"  Forward log {pd.Timestamp(snap['date']).date()}: pedal {row['pedal']} | cell {row['cell']} | "
-                  f"corr {row['ind_corr63']} | n_eff {row['n_eff5']} | put cost {row['put3m_cost']} | invested {row['vt_invested']}")
+                  f"corr {row['ind_corr63']} (1M {row.get('ind_corr21')}) | n_eff {row['n_eff5']} | put cost {row['put3m_cost']} | invested {row['vt_invested']}")
         else:
             print(f"  Forward log skipped: SPY session {pd.Timestamp(snap['date']).date()} not in history")
     except Exception as e:

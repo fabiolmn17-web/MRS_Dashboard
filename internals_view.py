@@ -50,8 +50,8 @@ PAIRS = [
          w='ind_lg', lab=('leaders', 'laggards'), den='ind_n', src='groups'),
     dict(k='ad', g='Session and sectors', t='Advances vs declines', sub='close vs the previous close', s='adv', w='dec',
          lab=('up', 'down'), smooth=True),
-    dict(k='vol', g='Session and sectors', t='Up vs down volume', sub='share volume of advancing vs declining names',
-         s='upv', w='dnv', lab=('up', 'down'), den='totv', smooth=True, vol=True),
+    dict(k='vol', g='Session and sectors', t='Up vs down on volume', sub='closed up / down on more volume than the session before',
+         s='uvn', w='dvn', lab=('up', 'down'), smooth=True),
     dict(k='sec', g='Session and sectors', t='Sectors above vs below the 200-day', sub='sector ETFs, close vs SMA200',
          s='sec_a200', w='sec_b200', lab=('above', 'below'), den='sec_n', src='groups'),
 ]
@@ -68,7 +68,7 @@ RULES = {
               'held RS score ≤ −1, close < SMA200, SMA50 < SMA200 (scanner weakness list)'),
     'ind': ('industry ETF with held RS score ≥ +1', 'industry ETF with held RS score ≤ −1'),
     'ad': ('close > previous close', 'close < previous close'),
-    'vol': ('share volume of advancing names', 'share volume of declining names'),
+    'vol': ('close > previous close and volume > previous session', 'close < previous close and volume > previous session'),
     'sec': ('sector ETF close > SMA200', 'sector ETF close < SMA200'),
 }
 
@@ -345,9 +345,10 @@ def notes_html(H: pd.DataFrame, G: Optional[pd.DataFrame]) -> str:
     return f'''<div class="mi-notes">
 <p>Every tile is a pair: the same rule on the strong side (teal) and on the weak side (orange), over the same universe on
 the same session. Names on neither side count in the universe only. Net = strong minus weak, points of the universe (of
-total share volume for up / down volume; of the ETF count for industries and sectors). The percentile is the share of the
-window's sessions with a net at or below today's. The sparklines of the daily pairs (52-week highs and lows, advances and
-declines, volume) draw the 10-session average of the net; the tile number is that session's.</p>
+the ETF count for industries and sectors). Up vs down on volume counts stocks (8.21.0): closed up / down with more volume than
+the session before. The percentile is the share of the window's sessions with a net at or below today's. The sparklines of
+the daily pairs (52-week highs and lows, advances and declines, up / down on volume) draw the 10-session average of the net;
+the tile number is that session's.</p>
 <table><tr><th>Group</th><th>Pair</th><th>Strong side</th><th>Weak side</th></tr>{rows}</table>
 <p><b>Universe each session:</b> close ≥ $10, 50-day average dollar volume ≥ $20M, 252 sessions of history (the scan's price
 and liquidity rules; the scan's $1B market-cap rule cannot be applied historically). {n.iloc[0]:,.0f} names on

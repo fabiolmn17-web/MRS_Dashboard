@@ -9,7 +9,8 @@ Desk lines built on studies/mrs_risk_control (steps 1-4) and studies/model_portf
                   NORMAL: everything else
   Today's cell    20-session distribution of SPY since May 2008 for today's state
                   (band group x 12-month trend x position vs the 50-day). Descriptive.
-  Effective bets  trailing 63-session average correlation of the industry ETFs -> 5 / (1 + 4 rho).
+  Effective bets  trailing 63-session average correlation of the industry ETFs -> 5 / (1 + 4 rho). 8.21.0: the 21-session
+                  reading is shown beside it with its own percentile (descriptive) and logged as ind_corr21.
                   Trailing tracks the next 20 sessions (Spearman 0.53, both halves). Descriptive.
   Insurance cost  3-month SPY put, 10% OTM, Black-Scholes on VIX3M with the study's skew surcharge (k = 1.5).
                   Cost per month and its percentile since 2008; state sentence from step 3. Descriptive.
@@ -46,6 +47,11 @@ CORR_STRESS_P90 = {'low': 0.59, 'mid': 0.67, 'high': 0.80}   # forward-20 P90 of
 # trailing-63 correlation, 5% steps of its 2008-2026 distribution (for a percentile read-out)
 CORR_Q = [0.143, 0.288, 0.338, 0.367, 0.394, 0.417, 0.443, 0.458, 0.476, 0.492, 0.516, 0.535, 0.549, 0.569, 0.598,
           0.615, 0.638, 0.667, 0.699, 0.784, 0.841]
+# 8.21.0 (9 Dec 2026, Fabio: "add the 1-month correlation, same logic as the 3-month"): trailing-21 correlation, 5% steps
+# of its 2008-05-12 -> 2026-10-23 distribution, same ETFs, span and method as CORR_Q (the same study prices rebuild CORR_Q
+# within 0.002). Descriptive read-out: effective bets and the stress month stay on the 63-day (the tested reading).
+CORR_Q21 = [0.061, 0.238, 0.287, 0.322, 0.352, 0.379, 0.405, 0.430, 0.454, 0.473, 0.493, 0.518, 0.542, 0.567, 0.594,
+            0.619, 0.652, 0.686, 0.719, 0.780, 0.881]
 START = '2008-05-12'
 MIN_CELL_DAYS = 150
 VIX_MEDIAN = 17.56                                  # MRS v8 width: expanding median of the VIX since 1990 (13 Nov 2026);
@@ -149,8 +155,9 @@ def industry_corr(closes: pd.DataFrame, window: int = 63):
     return float(rho), float(5 / (1 + 4 * max(rho, 0))), k
 
 
-def corr_pctile(rho: float) -> float:
-    return float(np.interp(rho, CORR_Q, np.linspace(0, 1, len(CORR_Q))))
+def corr_pctile(rho: float, window: int = 63) -> float:
+    q = CORR_Q21 if window == 21 else CORR_Q          # 8.21.0: the 1-month reading against its own history
+    return float(np.interp(rho, q, np.linspace(0, 1, len(q))))
 
 
 def corr_tercile(rho: float) -> str:
@@ -388,6 +395,7 @@ def log_row(snap: dict) -> dict:
     """Columns for the forward log in mrs_history.csv."""
     return {'pedal': snap['pedal'], 'cell': f"{snap['bandg']}|{snap['trend']}|{snap['ext']}",
             'ind_corr63': round(snap['rho'], 4) if _fin(snap['rho']) else np.nan,
+            'ind_corr21': round(snap['rho21'], 4) if _fin(snap.get('rho21')) else np.nan,     # 8.21.0
             'n_eff5': round(snap['neff'], 3) if _fin(snap['neff']) else np.nan,
             'put3m_cost': round(snap['cost'], 5) if _fin(snap['cost']) else np.nan,
             'put3m_cost_pct': round(snap['cost_pct'], 3) if _fin(snap['cost_pct']) else np.nan,
@@ -656,7 +664,10 @@ def panel_html(snap: dict) -> str:
               f'<span class="sub">independent bets in 5 positions</span></div>{_dots(snap["neff"])}'
               f'<div class="sub">How much industries move together (63-day): <b class="num" style="color:{INK};">{snap["rho"]:.2f}</b>, '
               f'{_ord(int(round(cp * 100)))} percentile since 2008.</div>'
-              f'{_meter(snap["rho"], 0.1, 0.9, {"P10": CORR_Q[2], "median": CORR_Q[10], "P90": CORR_Q[18]}, GRAD)}'
+              + (f'<div class="sub">1-month (21-day): <b class="num" style="color:{INK};">{snap["rho21"]:.2f}</b>, '
+                 f'{_ord(int(round(corr_pctile(snap["rho21"], 21) * 100)))} percentile since 2008 (descriptive; the bets use '
+                 f'the 63-day).</div>' if _fin(snap.get('rho21')) else '')
+              + f'{_meter(snap["rho"], 0.1, 0.9, {"P10": CORR_Q[2], "median": CORR_Q[10], "P90": CORR_Q[18]}, GRAD)}'
               f'<div class="sub">In a stress month this has dropped to about <b style="color:{INK};">{neff_s:.1f} bets</b>.</div>'
               f'<div class="act"><b>Count names that move together as one position; no more than half of the open '
               f'risk in one sector.</b>'
@@ -717,6 +728,10 @@ def build_snapshot(hist: pd.DataFrame, spy: pd.DataFrame, v3: pd.Series, closes:
     v3s = v3.dropna() if v3 is not None else pd.Series(dtype=float)
     vix3m = float(v3s.iloc[-1]) if len(v3s) else np.nan
     snap = snapshot(d, rho, neff, vix, vix3m, put_cost_series(v3s[v3s.index >= '2008-01-01']) if len(v3s) else None)
+    try:   # 8.21.0: the 1-month (21-day) reading next to the 3-month one; descriptive
+        snap['rho21'] = industry_corr(closes.iloc[-100:] if closes is not None else None, 21)[0]
+    except Exception:
+        snap['rho21'] = np.nan
     try:   # v8.2.0: the v8 cell and the clock
         ph_hist = phase_series(spy)
         ph_now = phase if (phase is not None and len(phase)) else ph_hist
@@ -949,9 +964,13 @@ def panel_v9_html(snap: dict) -> str:
         t4 = (f'<div class="atn-tile"><div class="atn-tl">Effective bets {ui.tag("Tested")}</div>'
               f'<div class="atn-val" style="color:{nc}">{snap["neff"]:.1f} <span class="atn-vs">of 5 positions</span></div>'
               f'<div style="margin:6px 0">{_dots(snap["neff"])}</div>'
-              f'<div class="atn-sm">industries move together: <b style="font-family:IBM Plex Mono,monospace;color:#f3ece2">{snap["rho"]:.2f}</b> '
+              f'<div class="atn-sm">industries move together (3-month): <b style="font-family:IBM Plex Mono,monospace;color:#f3ece2">{snap["rho"]:.2f}</b> '
               f'({_ord(int(round(corr_pctile(snap["rho"]) * 100)))} pct) · stress month ≈ {neff_s:.1f}</div>'
-              f'<div class="atn-sm" style="color:#f3ece2;margin-top:4px">Max half of the open risk in one sector.'
+              + (f'<div class="atn-sm" title="Descriptive: effective bets and the stress month use the 3-month reading.">1-month: '
+                 f'<b style="font-family:IBM Plex Mono,monospace;color:#f3ece2">{snap["rho21"]:.2f}</b> '
+                 f'({_ord(int(round(corr_pctile(snap["rho21"], 21) * 100)))} pct) <span style="color:#6e675f">· descriptive</span></div>'
+                 if _fin(snap.get('rho21')) else '')
+              + f'<div class="atn-sm" style="color:#f3ece2;margin-top:4px">Max half of the open risk in one sector.'
               + (' <b style="color:#f4a062">Treat the book as about 1.5 bets today.</b>' if flag else '') + '</div></div>')
     else:
         t4 = '<div class="atn-tile"><div class="atn-tl">Effective bets</div><div class="atn-sm">Industry prices not available.</div></div>'
