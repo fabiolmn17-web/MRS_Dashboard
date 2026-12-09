@@ -49,6 +49,8 @@ jobs:
           # 13 Nov 2026: -A also adds / removes scan_coverage_low.txt (the scanner keeps the previous scan when a run
           # covers far fewer stocks, and writes that flag for the dashboard)
           git add -A StockScanner/output/scan_results.csv
+          # 9 Dec 2026 (MRS 8.20.0): Market internals, sessions appended by the scan (StockScanner/internals.py)
+          [ -e StockScanner/output/internals_history.csv ] && git add StockScanner/output/internals_history.csv
           [ -e StockScanner/output/scan_coverage_low.txt ] && git add StockScanner/output/scan_coverage_low.txt
           git ls-files --error-unmatch StockScanner/output/scan_coverage_low.txt >/dev/null 2>&1 && git add -A StockScanner/output/scan_coverage_low.txt
           git diff --staged --quiet || git commit -m "scanner: $(date +%Y-%m-%d)"
@@ -56,7 +58,7 @@ jobs:
           git push
 
       # ── Industry drill-down for the sector table (industry ETFs + top 10 holdings) ──
-      # Runs even if the CAN SLIM scan fails, and commits only its own two files.
+      # Runs even if the CAN SLIM scan fails, and commits only its own files (8.20.0: + internals_groups.csv).
       - name: Run industry RS
         if: always()
         continue-on-error: true
@@ -69,6 +71,8 @@ jobs:
           git config user.email "mrs-bot@epistruct.com"
           if [ -f StockScanner/output/industry_rs.csv ]; then
             git add StockScanner/output/industry_rs.csv StockScanner/output/industry_holdings.csv
+            # 9 Dec 2026 (MRS 8.20.0): Market internals, industries and sectors (full history, rewritten)
+            [ -e StockScanner/output/internals_groups.csv ] && git add StockScanner/output/internals_groups.csv
             git diff --staged --quiet || git commit -m "industry: $(date +%Y-%m-%d)"
             git pull --rebase --autostash || true
             git push
