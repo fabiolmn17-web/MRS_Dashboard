@@ -30,7 +30,7 @@ Used by scanner.py. Same definitions as the dashboard and the Epistruct studies:
   7 Nov 2026 (c): Deep dip / Deep rip scans (dashboard): ext200_atr = (close - SMA200) / ATR(14);
   off_lo252 = % of the close above the lowest close of the last 252 sessions (52-week low).
   8 Nov 2026: Deep dip / Deep rip are TRIGGERS (Deep_Dip study rules), not proximity (deep_dip_fields below).
-  8 Dec 2026 (MRS 8.19.0): Phase chip, At highs / Breaking down (phase_fields below); descriptive.
+  8 Dec 2026 (MRS 8.19.0): Phase chip, At highs / 60-day lows (phase_fields below; 'Breaking down' until 8.20.0); descriptive.
 """
 import logging
 import sys
@@ -277,14 +277,16 @@ def deep_dip_fields(df: pd.DataFrame, side: str = 'long', n_above: int = 20, max
     return out
 
 PHASE_HI_N, PHASE_LO_N, PHASE_WITHIN = 252, 60, 20       # 8.19.0: Phase chip (SA1 close-out, 8 Dec 2026)
-PHASE_HI_M50, PHASE_LO_M50 = 0.04, -0.05                # close vs SMA50: >= +4% (At highs), <= -5% (Breaking down)
+PHASE_HI_M50, PHASE_LO_M50 = 0.04, -0.05                # close vs SMA50: >= +4% (At highs), <= -5% (60-day lows)
+PHASE_LO_LABEL = '60-day lows'                          # 8.20.0 (9 Dec 2026, Fabio): was 'Breaking down'; rule unchanged
 
 
 def phase_fields(c: pd.Series, s50: float, s200: float) -> dict:
     """8.19.0 (8 Dec 2026): Phase chip, DESCRIPTIVE. The two exact conditions from the SA1 stage-analysis work that
     matched the owner's reads on blind charts (set 2: 9 of 9 and 7 of 10; found after scoring, small samples):
       At highs      = a new 252-session closing high within the last 20 sessions, close >= 4% above SMA50, SMA50 > SMA200
-      Breaking down = a new 60-session closing low within the last 20 sessions, close >= 5% below SMA50
+      60-day lows   = a new 60-session closing low within the last 20 sessions, close >= 5% below SMA50
+                      (8.20.0: renamed from 'Breaking down', the rule is unchanged)
     No stage numbers, no 'within 10% of the high' limit (Fabio, 8 Dec). hi252_age / lo60_age = sessions since the last
     new closing high / low (0 = today; NaN = none in the history). Same rules as SA1 22_phase_mockup_data.py (md5
     5bc0babf): closes only; the 252-session high needs at least 126 sessions of history."""
@@ -305,7 +307,7 @@ def phase_fields(c: pd.Series, s50: float, s200: float) -> dict:
     if a_hi < PHASE_WITHIN and m50 >= PHASE_HI_M50 and not np.isnan(s200) and s50 > s200:
         out['phase'] = 'At highs'
     elif a_lo < PHASE_WITHIN and m50 <= PHASE_LO_M50:
-        out['phase'] = 'Breaking down'
+        out['phase'] = PHASE_LO_LABEL
     return out
 
 

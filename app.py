@@ -48,6 +48,7 @@ import watchlist
 import etf_names               # 8.16.2 (28 Nov 2026): ETF ticker next to every sector / industry name
 import theme_filter            # 8.12.0 (25 Nov 2026): scanner theme filter (sectors, industry groups)
 import tv_export               # 8.13.0 (26 Nov 2026): TradingView watchlist export (scanner list, watchlist)
+import internals_view          # 8.20.0 (9 Dec 2026): Market internals section (like-for-like breadth pairs)
 
 # ── Reload local modules that changed on disk (a push updates the files, but the server keeps the old
 #    modules in memory until a reboot; app.py itself is re-read on every run) ───────────────────────
@@ -57,7 +58,8 @@ try:
 except Exception:
     _PROC_START = None
 for _m in (pipeline, rs_labels, risk_dial, sector_view, rotation_view, market_state, risk_panel, allocation, scan_view,
-           chart_view, watchlist, heat_score, exposure_guide, put_log, state_view, data_check, joint_view, theme_filter, tv_export):
+           chart_view, watchlist, heat_score, exposure_guide, put_log, state_view, data_check, joint_view, theme_filter, tv_export,
+           internals_view):
     try:
         _mt = os.path.getmtime(_m.__file__)
         _seen = getattr(_m, '_mrs_mtime', None)
@@ -120,6 +122,14 @@ def load_scanner_results(stamp=None):
     except Exception as e:
         print(f'[scanner] load error: {e}')
         return None, None
+
+
+@st.cache_data(ttl=3600)
+def load_internals(stamp=None):
+    """8.20.0: Market internals history (stocks) and groups (industries, sectors). `stamp` = both files' size and
+    modification time, so a new nightly row is read at once."""
+    base = Path(__file__).parent / 'StockScanner' / 'output'
+    return internals_view.load(base / 'internals_history.csv', base / 'internals_groups.csv')
 
 
 @st.cache_data(ttl=3600)
@@ -1166,6 +1176,35 @@ with st.expander('Market detail: levels and changes, SPY / QQQ tickets, leaders,
     else:
         st.info('Sector data temporarily unavailable.')
 
+    # ── 8.20.0 (9 Dec 2026, Fabio): Market internals, like-for-like breadth pairs (internals_view.py; data from
+    #    StockScanner/internals.py: survivorship-free panel backfill + nightly scan). Descriptive: feeds nothing. ───────
+    try:
+        _mi_dir = Path(__file__).parent / 'StockScanner' / 'output'
+        _mi_files = (_mi_dir / 'internals_history.csv', _mi_dir / 'internals_groups.csv')
+        _mi_H, _mi_G = load_internals(tuple((p.stat().st_size, p.stat().st_mtime) if p.exists() else None
+                                            for p in _mi_files))
+        st.markdown('<div class="section-header" style="margin-top:14px;">Market internals — breadth and participation, '
+                    'like for like</div>', unsafe_allow_html=True)
+        if _mi_H is None or not len(_mi_H):
+            st.info('Market internals: the history file is not there yet (StockScanner/output/internals_history.csv).')
+            _health('Market internals', 'internals_history.csv missing or unreadable')
+        else:
+            _mi_win = st.radio('Market internals window', list(internals_view.WINDOWS),
+                               index=list(internals_view.WINDOWS).index(internals_view.DEFAULT_WINDOW), horizontal=True,
+                               key='mi_window', label_visibility='collapsed')
+            _mi_through = None
+            if _scan_df is not None and len(_scan_df) and 'data_through' in _scan_df.columns:
+                _mi_through = _scan_df['data_through'].iloc[0]
+            st.markdown(internals_view.section_html(_mi_H, _mi_G, _mi_win, ind_df=_ind_df, scan_through=_mi_through),
+                        unsafe_allow_html=True)
+            st.plotly_chart(internals_view.figure(_mi_H, _mi_win), use_container_width=True,
+                            config={'displayModeBar': False})
+            with st.expander('How the internals are built', expanded=False):
+                st.markdown(internals_view.notes_html(_mi_H, _mi_G), unsafe_allow_html=True)
+    except Exception as _mi_err:
+        print(f'[internals] {_mi_err}')
+        _health('Market internals', _mi_err)
+
 st.divider()
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -1789,15 +1828,15 @@ if _scan_df is not None and len(_scan_df) > 0:
     # 8.19.0 (8 Dec 2026, Fabio): Phase chip counts (StockScanner/momentum.phase_fields; scan_view.phase_cell)
     _has_phase = 'phase' in _sd.columns
     if _has_phase:
-        _ph_all = _sd['phase'].fillna('').astype(str)
+        _ph_all = _sd['phase'].fillna('').astype(str).replace(scan_view.PHASE_LEGACY)   # 8.20.0: old files say Breaking down
         _ph_mom = _ph_all[_sd['_mom']]
         st.markdown(scan_view.phase_counts_html(len(_sd), int((_ph_all == 'At highs').sum()),
-                                                int((_ph_all == 'Breaking down').sum()), int(_sd['_mom'].sum()),
-                                                int((_ph_mom == 'At highs').sum()), int((_ph_mom == 'Breaking down').sum())),
+                                                int((_ph_all == scan_view.PHASE_LO).sum()), int(_sd['_mom'].sum()),
+                                                int((_ph_mom == 'At highs').sum()), int((_ph_mom == scan_view.PHASE_LO).sum())),
                     unsafe_allow_html=True)
     else:
-        st.markdown('<div style="font-size:0.74rem;color:#e3b48e;margin:-2px 0 8px 0;">Phase chips (At highs / Breaking '
-                    'down) arrive with the next nightly scan.</div>', unsafe_allow_html=True)
+        st.markdown('<div style="font-size:0.74rem;color:#e3b48e;margin:-2px 0 8px 0;">Phase chips (At highs / 60-day '
+                    'lows) arrive with the next nightly scan.</div>', unsafe_allow_html=True)
     if not _has_mom:
         st.info('The momentum columns arrive with the next nightly scan. Until then the table shows the Growth candidates.')
     if len(_sd) < 900:          # 3 Nov 2026: the broad US universe is ~1,500+ names; fewer = it fell back
@@ -2081,7 +2120,7 @@ if _scan_df is not None and len(_scan_df) > 0:
     with _t5:                                           # 8.19.0: Phase filter, any scan
         _ph_f = st.selectbox('Phase', scan_view.PHASE_OPTS, index=0, key='ms_phase', disabled=not _has_phase,
                              format_func=lambda o: o if o == 'Any' else f'{o}  ·  {_ph_n.get(o, 0)}',
-                             help='At highs / Breaking down as in the Phase column (hover a chip for its conditions); '
+                             help='At highs / 60-day lows as in the Phase column (hover a chip for its conditions); '
                                   'Neither = no chip. The number is how many stocks of this scan have that phase. '
                                   'Descriptive: the conditions matched chart reads on blind charts; they sort charts, '
                                   'not a tested edge.' + ('' if _has_phase else ' Arrives with the next nightly scan.'))
@@ -2238,7 +2277,7 @@ if _scan_df is not None and len(_scan_df) > 0:
                 'no larger than near the SMA in stocks and ETFs; what changes is the upside, narrower by about 4–5 pp, and the '
                 'stop under the SMA50, which is far away: size down; audit v2, 8 Nov 2026). '
                 'Phase (8.19.0) = At highs: a new 52-week closing high within the last 20 sessions, close ≥ 4% above the '
-                '50-day SMA, 50-day above the 200-day; Breaking down: a new 60-session closing low within the last 20 '
+                '50-day SMA, 50-day above the 200-day; 60-day lows: a new 60-session closing low within the last 20 '
                 'sessions, close ≥ 5% below the 50-day. These two conditions matched chart reads on blind charts (9 of 9 '
                 'and 7 of 10, small samples); they sort charts, not a tested edge. A name can show At highs while well '
                 'off a high made a few sessions ago: read it with % 52W Hi. '

@@ -7,6 +7,43 @@ Versions follow `docs/PROCESS.md`:
 
 The current version is in `VERSION` and in the page footer. Entries before 6.3.1 were reconstructed from the commit history and the project notes on 13 Nov 2026.
 
+## 8.20.0 · 2026-12-09 (Fabio 13:11 Berlin: design freeze for the breadth section, "all of it")
+- **New section: Market internals**, in the Market detail fold after Sectors and industries.
+  - **Twelve breadth pairs.** Each applies the same rule to the strong side and the weak side, over the same universe, on the same session:
+    - Trend: above vs below the 50-day; above vs below the 200-day; 50-day above vs below the 200-day.
+    - Extremes: new 52-week closing highs vs lows; At highs vs At lows (the chip's rule and its mirror); stretched 2 ATR above vs below the 50-day.
+    - Relative to SPY: leaders vs laggards (held RS score ≥ +1 vs ≤ −1); momentum list vs weakness list; industry ETFs leading vs lagging.
+    - Session and sectors: advances vs declines; up vs down volume; sector ETFs above vs below the 200-day.
+  - **Each tile shows** a split bar around 50/50, the net in points of the universe, the ratio, the counts, a sparkline of the net and today's percentile in the window.
+  - **Window switch:** 6 months, 2 years (default) or all history.
+  - **Chart under the tiles:**
+    - SPY with the 200-day filter OFF periods shaded (log scale in all history);
+    - net new 52-week highs minus lows within 20 sessions;
+    - % above the 200-day and the 50-day.
+  - **DESCRIPTIVE:** breadth, not a tested signal. Nothing feeds the stance; ST2 (does breadth add to SPY's own state) comes later.
+- **History from January 2001.**
+  - **Backfill:** from the survivorship-free price panel to 12 Nov 2026, 6,505 sessions. Universe on each session: close ≥ $10, 50-day dollar volume ≥ $20M and 252 sessions of history. That gives 607 names in January 2001 and 1,909 on 12 Nov 2026.
+  - **From the next nightly scan:** the scanner computes the same pairs with the same function (`StockScanner/internals.py`) from the two years of prices it already downloads. It appends only new sessions, so the first run fills 13 Nov onward. A session whose universe comes out under 90% of the session before (a partial download) is not written; the next run writes it.
+  - **Seam check** on the last 366 panel sessions: keeping only the scan's tickers moves each net by a median of 0.2–1.3 points (correlation ≥ 0.996). The chart marks where the scan rows start.
+  - **Dry run** of the nightly path on real prices for 1,857 tickers: the same counts as the backfill within 1 name, in 3.5 s.
+- **Industries and sectors:** the nightly industry job recomputes their full history from Yahoo and rewrites `internals_groups.csv`. Until its first run:
+  - sectors come from the TradingView ETF panel, to 4 Dec;
+  - the industries tile shows today's labels, without history.
+- **Phase chip:** "Breaking down" is now called **"60-day lows"**; the rule is unchanged. Scan files written before 8.20.0 are read with the new name. The mirrored At highs / At lows pair is used only in Market internals.
+- **Workflow (copy by hand):** `workflows_8.20.0/scanner.yml` replaces `.github/workflows/scanner.yml`. It also commits `internals_history.csv` (scan step) and `internals_groups.csv` (industry step). Without it, the nightly computes the rows but does not commit them.
+- **Tests:**
+  - new: `test_internals_8200.py`:
+    - the held RS score equals `rs_labels.label_info` at 40 checkpoints;
+    - each pair on known cases, with both sides disjoint;
+    - the nightly path gives the same counts as the backfill function;
+    - append-only writes and both partial-download guards;
+    - industries and sectors, and the file kept when a download fails;
+    - the backfill file (12 Nov: 1,909 names, 286 at highs, 138 at lows, as in the v0 design);
+    - the tiles, window, chart and notes;
+    - the rename;
+    - the wiring.
+  - updated: `test_phase_8190.py`, for the new name.
+
 ## 8.19.1 · 2026-12-09 (Fabio 12:34 Berlin: "Build the dashboard fixes")
 - **Industry holdings no longer go blank when the data source returns none.** On 9 Dec the nightly run got no top-10 holdings for any of the 44 industry ETFs and saved a file with a header only, while reporting success. Every industry row then showed "—" under Momentum list, Earnings next 10 days and Weakest holdings (seen first on Water and Cloud Computing, but it was every row). Now an ETF whose fetch comes back empty keeps its last saved top-10 list, with the date that list was fetched (new column `holdings_asof`); the run log says how many lists were fetched, carried and missing. Holdings change slowly, and the prices and momentum fields of the names are still computed fresh each night.
 - **The lists say so.** The leading and laggard industry lists show one muted line when some lists were carried ("Top-10 holdings carried from an earlier run (date) for N of 44 ETFs") and an orange line when the file has no holdings at all.

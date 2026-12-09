@@ -385,6 +385,13 @@ def run_industry(verbose: bool = True):
     holdings_df.to_csv(HOLDINGS_CSV, index=False)
     log(f'  {industries["Score"].notna().sum()}/{len(industries)} industries with data, '
         f'{len(holdings_df)} holding rows, {time.time() - t0:.0f}s')
+    # 8.20.0 (9 Dec 2026): Market internals, industries and sectors (internals_groups.csv: full history of the ETFs and
+    # SPY, recomputed each night). Never stops the job.
+    try:
+        from . import internals
+        internals.update_groups(etfs, list(SECTOR_ETF.values()), log=log)
+    except Exception as e:
+        log(f'  Market internals groups skipped: {e}')
     return industries, holdings_df
 
 

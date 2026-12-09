@@ -22,6 +22,10 @@ Industry groups and leaders (added 4 Nov 2026, industry_groups.py): every stock 
 the group's MRS state from an equal-weight index of its members (with and without the stock), its RS-rating rank
 inside the group and an industry-leader flag. Stored as columns of scan_results.csv (ind_*, grp_*).
 
+Market internals (added 9 Dec 2026, MRS 8.20.0, internals.py): like-for-like breadth pairs over the downloaded
+universe, computed for every session of the download with the same function as the panel backfill; only sessions
+not yet in output/internals_history.csv are appended (the GitHub workflow commits that file too).
+
 Runtime: ~3-5 min for S&P 500 (dominated by fundamental fetch step)
 """
 
@@ -189,6 +193,14 @@ def run_scan(
     except Exception as e:
         ftd_spy, mkt_cols = None, {}
         log(f'  Market follow-through state failed: {e}')
+
+    # 8.20.0 (9 Dec 2026): Market internals, before the liquidity cut (each session applies its own price and
+    # liquidity rules). Never stops the scan.
+    try:
+        from . import internals
+        internals.update_from_scan(price_data, tickers, spy_df, log=log)
+    except Exception as e:
+        log(f'  Market internals skipped: {e}')
 
     # Liquidity: drop names whose 50-day average dollar volume is under MIN_DOLLAR_VOLUME (3 Nov 2026)
     dollar_vol = {}

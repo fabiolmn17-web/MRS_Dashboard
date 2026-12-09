@@ -112,20 +112,30 @@ def squeeze_cell(r):
 
 # 8.19.0 (8 Dec 2026, Fabio): Phase chip. Rules in StockScanner/momentum.phase_fields (nightly scan columns phase,
 # hi252_age, lo60_age); what survived the SA1 stage-analysis work. No stage numbers. Descriptive.
-PHASE_COL = {'At highs': TEAL, 'Breaking down': ORANGE}
-PHASE_OPTS = ['Any', 'At highs', 'Breaking down', 'Neither']
+# 8.20.0 (9 Dec 2026, Fabio): 'Breaking down' renamed '60-day lows' (the rule is unchanged). Scan files written before
+# 8.20.0 still say 'Breaking down' and are read through PHASE_LEGACY.
+PHASE_LO = '60-day lows'
+PHASE_LEGACY = {'Breaking down': PHASE_LO}
+PHASE_COL = {'At highs': TEAL, PHASE_LO: ORANGE}
+PHASE_OPTS = ['Any', 'At highs', PHASE_LO, 'Neither']
 PHASE_TIP = {'At highs': 'At highs: a new 52-week closing high within the last 20 sessions, close 4% or more above the '
                          '50-day SMA, 50-day above the 200-day.',
-             'Breaking down': 'Breaking down: a new 60-session closing low within the last 20 sessions, close 5% or more '
-                              'below the 50-day SMA.'}
+             PHASE_LO: '60-day lows: a new 60-session closing low within the last 20 sessions, close 5% or more '
+                       'below the 50-day SMA.'}
 PHASE_EV = ('Descriptive: these two conditions matched chart reads on blind charts (9 of 9 and 7 of 10; small samples). '
             'They sort charts; they are not a tested edge.')
 
 
+def norm_phase(v) -> str:
+    """8.20.0: the phase label of a scan row; the pre-8.20.0 'Breaking down' reads as '60-day lows'."""
+    s = _s(v)
+    return PHASE_LEGACY.get(s, s)
+
+
 def phase_cell(r):
     """8.19.0: (html, sort key) for the Phase column. '—' when neither condition holds or the scan predates 8.19.0.
-    Sort: At highs first (most recent high first), Breaking down last (most recent low last)."""
-    ph = _s(r.get('phase'))
+    Sort: At highs first (most recent high first), 60-day lows last (most recent low last)."""
+    ph = norm_phase(r.get('phase'))
     if ph not in PHASE_COL:
         return '<span style="color:#6e675f;">—</span>', 0
     hi = ph == 'At highs'
@@ -140,10 +150,10 @@ def phase_cell(r):
 
 
 def phase_mask(df: pd.DataFrame, opt: str) -> pd.Series:
-    """8.19.0: rows of the Phase filter (Any / At highs / Breaking down / Neither). No phase column: none match."""
+    """8.19.0: rows of the Phase filter (Any / At highs / 60-day lows / Neither). No phase column: none match."""
     if 'phase' not in df.columns:
         return pd.Series(opt in ('Any', 'Neither'), index=df.index)
-    ph = df['phase'].fillna('').astype(str)
+    ph = df['phase'].fillna('').astype(str).replace(PHASE_LEGACY)
     if opt in PHASE_COL:
         return ph == opt
     if opt == 'Neither':
@@ -153,9 +163,9 @@ def phase_mask(df: pd.DataFrame, opt: str) -> pd.Series:
 
 def phase_counts_html(n_uni: int, hi_u: int, bd_u: int, n_mom: int, hi_m: int, bd_m: int) -> str:
     """8.19.0: one line under the scanner header: Phase counts in the universe and on the momentum list."""
-    a_u, b_u = chip(f'At highs {hi_u:,}', TEAL, True), chip(f'Breaking down {bd_u:,}', ORANGE, True)
+    a_u, b_u = chip(f'At highs {hi_u:,}', TEAL, True), chip(f'{PHASE_LO} {bd_u:,}', ORANGE, True)
     a_m, b_m = chip(f'{hi_m:,}', TEAL, True), chip(f'{bd_m:,}', ORANGE, True)
-    tip = PHASE_TIP['At highs'] + ' ' + PHASE_TIP['Breaking down'] + ' ' + PHASE_EV
+    tip = PHASE_TIP['At highs'] + ' ' + PHASE_TIP[PHASE_LO] + ' ' + PHASE_EV
     return (f'<div style="font-size:0.78rem;color:#a89f95;margin:-2px 0 8px 0;" title="{_e(tip)}">Phase &nbsp;{a_u} '
             f'{b_u} of {n_uni:,} in the universe · {a_m} {b_m} of {n_mom:,} on the momentum list &nbsp;'
             + ev('Descriptive') + '</div>')

@@ -9,6 +9,8 @@
 | `StockScanner/output/scan_results.csv` | One row per scanned stock: technicals, RS, momentum fields, Deep dip / pullback setups, bases, breakouts, heat score, market label (`mkt_state`, `qqq_state`), `data_through` | `run_scanner.py` | 22:00 UTC and 08:30 UTC | Scanner section, leaders, context |
 | `StockScanner/output/scan_coverage_low.txt` | Present only when the last scan was not published (coverage below 70% of the previous one); says why | `scanner.py` | With the scan | Load-health line |
 | `StockScanner/output/industry_rs.csv`, `industry_holdings.csv` | Industry ETFs: RS, labels, `last_bar`; top-10 holdings | `run_industry.py` | With the scan | Leaders / avoid, sector table, industry cells |
+| `StockScanner/output/internals_history.csv` | Market internals (8.20.0): one row per session, both sides of every stock pair, the universe count `n`, SPY close / 200-day / filter, `src` = `panel` (backfill 2001 – 12 Nov 2026) or `scan` | backfill `docs/market_internals/mi_backfill_v1.py`; then `run_scanner.py` appends new sessions (append-only) | 22:00 UTC and 08:30 UTC | Market internals |
+| `StockScanner/output/internals_groups.csv` | Market internals (8.20.0): industry ETFs with held RS ≥ +1 / ≤ −1, sector ETFs above / below the 200-day, per session | `run_industry.py` (full history rewritten each night) | With the scan | Market internals |
 | `gamma_shadow.csv` | SPY 40-day zero gamma, net GEX from Gamma Live | `gamma_shadow.py` | After the close (trading PC) | Decision strip ("Zero γ GL (shadow)") |
 | `watchlist` branch: `watchlist.csv` | Tickers, trigger, stop, note | the app (GitHub API, token in secrets) | On save | Watchlist |
 

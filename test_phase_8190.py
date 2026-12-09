@@ -1,4 +1,4 @@
-"""8.19.0 (8 Dec 2026): Phase chip. StockScanner/momentum.phase_fields (At highs / Breaking down), the scan table
+"""8.19.0 (8 Dec 2026): Phase chip (8.20.0: Breaking down renamed 60-day lows). StockScanner/momentum.phase_fields (At highs / Breaking down), the scan table
 column (scan_view.HEAD, phase_cell, phase_mask, phase_counts_html). Run: python test_phase_8190.py"""
 import os
 import sys
@@ -49,7 +49,7 @@ def test_phase_cases():
     assert spike[-1] / spike.max() - 1 < -0.10
     down = 100 * 0.995 ** np.arange(320)                          # steady decline: new 60-session low today
     f = _fields(down)
-    assert f['phase'] == 'Breaking down' and f['lo60_age'] == 0, f
+    assert f['phase'] == momentum.PHASE_LO_LABEL == '60-day lows' and f['lo60_age'] == 0, f
     stall = np.r_[100 * 1.004 ** np.arange(300), np.full(30, 100 * 1.004 ** 299 * 0.99)]   # last high 30 sessions ago
     f = _fields(stall)
     assert f['phase'] == '' and f['hi252_age'] == 30, f
@@ -66,9 +66,9 @@ def test_matches_sa1_mockup():
         r = rng.standard_t(4, 420) * 0.018 + rng.choice([-0.0015, 0.0, 0.0015])
         c = 50 * np.exp(np.cumsum(r))
         ph = _fields(c)['phase']
-        assert ph == _mockup(c), (k, ph, _mockup(c))
+        assert ph == scan_view.norm_phase(_mockup(c)), (k, ph, _mockup(c))
         n_hi += ph == 'At highs'
-        n_bd += ph == 'Breaking down'
+        n_bd += ph == '60-day lows'
     assert n_hi > 10 and n_bd > 10, (n_hi, n_bd)                 # both branches exercised
 
 
@@ -96,7 +96,7 @@ def test_scan_table_column():
     tds = re.findall(r'<td\b.*?</td>', row, flags=re.S)
     assert len(tds) == len(scan_view.HEAD) and 'At highs' in tds[5] and '3 sessions ago' in tds[5]
     h, k = scan_view.phase_cell(pd.Series({'phase': 'Breaking down', 'lo60_age': 0}))
-    assert 'Breaking down' in h and k < 0
+    assert '60-day lows' in h and 'Breaking down' not in h and k < 0      # a pre-8.20.0 scan row
     h, k = scan_view.phase_cell(pd.Series({'ticker': 'X'}))       # scans before 8.19.0
     assert '—' in h and k == 0
     one = scan_view.build_html(pd.DataFrame([r]), {}, {}, {}, {})
@@ -106,12 +106,12 @@ def test_scan_table_column():
 def test_mask_and_counts():
     d = pd.DataFrame({'phase': ['At highs', 'Breaking down', '', np.nan]})
     assert list(scan_view.phase_mask(d, 'At highs')) == [True, False, False, False]
-    assert list(scan_view.phase_mask(d, 'Breaking down')) == [False, True, False, False]
+    assert list(scan_view.phase_mask(d, '60-day lows')) == [False, True, False, False]   # pre-8.20.0 label read
     assert list(scan_view.phase_mask(d, 'Neither')) == [False, False, True, True]
     assert scan_view.phase_mask(d, 'Any').all()
     assert scan_view.phase_mask(pd.DataFrame({'x': [1]}), 'At highs').sum() == 0      # no column: nothing matches
     h = scan_view.phase_counts_html(1870, 280, 450, 300, 120, 9)
-    assert 'At highs 280' in h and 'Breaking down 450' in h and '1870' in h.replace(',', '') and 'DESCRIPTIVE' in h.upper()
+    assert 'At highs 280' in h and '60-day lows 450' in h and '1870' in h.replace(',', '') and 'DESCRIPTIVE' in h.upper()
 
 
 if __name__ == '__main__':
