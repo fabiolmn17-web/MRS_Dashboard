@@ -17,6 +17,10 @@ v8 (15 Nov 2026): candles teal up / orange down again (no SPY phase colours); EM
 v6.5 (14 Nov 2026): drawn like the TradingView "Ext·RS" indicator v7.5 (see figure()): candles in the SPY phase colour,
   SMA 50 / 200 / 250, SMA 50 +/- 2..5 ATR lines, Deep dip / chase / R1 markers. The EMA 10 and the 52W / 21D high lines
   above are replaced (EMA 21 and the highs are in the legend).
+8.22.0 (13 Dec 2026, Fabio): drawn like his TradingView chart. The MA band of "Epistruct MA Band" v1.0 (EMA 10 · 21 ·
+  SMA 50 · EMA 126 · SMA 200 · 250; five shaded layers, teal where the faster average is above the slower, orange
+  where below; lines off, in the legend), the ATR(14) levels from the SMA 50 as short lines with tags at the right
+  edge as in Ext·RS v8.3 (the shaded strip is gone), the 21-day high the same way, and a watermark (ticker, 1D, name).
 Descriptive chart only: same data the scanner uses, no signals.
 """
 import numpy as np
@@ -177,7 +181,16 @@ S50_COL, S200_COL, E21_COL = '#e6e6e6', '#f4a062', '#a6e3de'   # v8 (15 Nov 2026
 ATR_UP_COL, ATR_DN_COL = '#b9805a', '#649995'
 ATR_UP, ATR_DN, ATR_N = (2, 3, 4, 5), (2, 3, 4, 5), 20  # SMA 50 + / - k ATR(14), drawn over the last 20 sessions
 MK_COL = dict(dd='#76ff03', dw='#9e9e9e', ch='#ff5252', os='#ffeb3b')
-FUTURE = 9                                              # empty sessions at the right edge, for the ATR labels
+FUTURE = 34                                             # 8.22.0: empty sessions right of the last candle, for the level lines and tags (was 9)
+# 8.22.0: MA band (TradingView "Epistruct MA Band" v1.0, Fabio's settings: fastest layer transparency 75, +5 a layer)
+RIBBON = (('EMA', 10), ('EMA', 21), ('SMA', 50), ('EMA', 126), ('SMA', 200), ('SMA', 250))
+RB_UP, RB_DN = '133,202,197', '244,160,98'               # rgb of #85cac5 (faster above) / #f4a062 (faster below)
+RB_ALPHA0, RB_STEP = 0.25, 0.05                         # opacity of the fastest layer, less per slower layer
+MA_LINE = '243,236,226'                                 # line colour (rgb of #f3ece2); lines off by default
+# 8.22.0: level lines at the right edge (Ext·RS v8.3): a gap, a short line, then the tag
+LV_GAP, LV_LEN, LV_COL, LV_TXT = 1, 6, 'rgba(168,159,149,0.75)', '#a89f95'
+HI21_COL, H21_SHORT = '#e3b48e', 8                      # 21D high: dashed sand line over the last 8 sessions + tag
+WM_COL = 'rgba(243,236,226,0.07)'                       # watermark ink
 ZONE_W = 3                                              # 8.13.1: width of the ATR strip, in empty sessions
 ZN_DN, ZN_UP = '100,153,149', '185,128,90'                # v8.3.0 zone fill colours (rgb of #649995 / #b9805a)
 H21_N = 60                                              # v8.3.0: 21D high line over the last 60 sessions
@@ -242,6 +255,47 @@ def _ma_trig(c, lo, sma, n_above: int = 20, max_below: int = 5):
     return out
 
 
+def ribbon_mas(c: pd.Series) -> list:
+    """8.22.0: the six averages of the MA band, fast to slow (EMA: span n, no adjust, as TradingView ta.ema)."""
+    return [c.ewm(span=n, adjust=False).mean() if k == 'EMA' else c.rolling(n).mean() for k, n in RIBBON]
+
+
+def ribbon_polys(x: list, a, b, up: bool):
+    """8.22.0: closed polygons between two lines on the bars where (a >= b) == up, separated by None, for one fill
+    trace per colour. Each run is carried one bar on, so neighbouring runs meet at a cross (no gap)."""
+    a, b = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
+    ok = np.isfinite(a) & np.isfinite(b)
+    m = ok & ((a >= b) == up)
+    px, py, n, i = [], [], len(a), 0
+    while i < n:
+        if not m[i]:
+            i += 1
+            continue
+        j = i
+        while j + 1 < n and m[j + 1]:
+            j += 1
+        e = j + 1 if j + 1 < n and ok[j + 1] else j
+        idx = list(range(i, e + 1))
+        px += [x[t] for t in idx] + [x[t] for t in reversed(idx)] + [None]
+        py += [float(a[t]) for t in idx] + [float(b[t]) for t in reversed(idx)] + [None]
+        i = j + 1
+    return px, py
+
+
+def spread_tags(ys, gap: float) -> list:
+    """8.22.0: tag positions at least `gap` apart (price units), as close to their levels as possible."""
+    o = np.argsort(ys)
+    out = np.asarray(ys, dtype=float)[o].copy()
+    for _ in range(3):
+        for k in range(1, len(out)):
+            if out[k] - out[k - 1] < gap:
+                mid = (out[k] + out[k - 1]) / 2
+                out[k - 1], out[k] = mid - gap / 2, mid + gap / 2
+    res = np.empty(len(out))
+    res[o] = out
+    return list(res)
+
+
 def _rsi(c: pd.Series, n: int = 14) -> pd.Series:
     dl = c.diff()
     up = dl.clip(lower=0).ewm(alpha=1 / n, adjust=False).mean()
@@ -249,7 +303,8 @@ def _rsi(c: pd.Series, n: int = 14) -> pd.Series:
     return 100 - 100 / (1 + up / dn.replace(0, np.nan))
 
 
-def figure(h: pd.DataFrame, ticker: str, height: int = 520, base: dict = None, spy: pd.DataFrame = None) -> go.Figure:
+def figure(h: pd.DataFrame, ticker: str, height: int = 520, base: dict = None, spy: pd.DataFrame = None,
+           name: str = '') -> go.Figure:
     """Daily chart drawn like the TradingView Ext·RS indicator (v7.5, Fabio's settings, 14 Nov 2026):
       candles in the SPY phase colour (Dip zone / Recovery / Trend / Out), hollow on up days, filled on down days;
       SMA 50 / 200 / 250 (250 dashed); EMA 21, 52W high and 21D high in the legend (click to show);
@@ -258,7 +313,9 @@ def figure(h: pd.DataFrame, ticker: str, height: int = 520, base: dict = None, s
       RECOVERY (stocks only), 50-day reclaim after RSI(14) < 35 (R1);
       10/10 swing price labels; the base overlay (MRS only) and the volume pane as before.
     spy: SPY daily OHLC for the phase (None = all candles in the Out colour). base: bases.detect(h) output to draw
-    (computed here when None; pass {} to draw none)."""
+    (computed here when None; pass {} to draw none). name: company or fund name for the watermark (optional).
+    8.22.0: MA band instead of the MA lines (lines in the legend), ATR levels and the 21D high as short lines with
+    tags at the right edge, watermark."""
     h = h.copy()
     c = h['Close']
     s50 = c.rolling(50).mean()
@@ -275,22 +332,21 @@ def figure(h: pd.DataFrame, ticker: str, height: int = 520, base: dict = None, s
     lv = levels(h)
     fig = go.Figure()
 
-    # 8.13.1 (26 Nov 2026, Fabio): ATR(14) zones from the SMA 50 as a short strip in the empty sessions right of the last
-    #    candle (as in the TradingView Ext·RS indicator): +2..+5 above, -1..-5 below, darker further out; levels of the
-    #    last session. Labels sit right of the strip (below). Shapes, drawn under everything.
-    _zs = []
-    for lo_k, hi_k, a in ((2, 3, 0.14), (3, 5, 0.24), (-2, -1, 0.14), (-3, -2, 0.19), (-5, -3, 0.26)):
-        ylo = float((s50 + lo_k * a14).iloc[-1]); yhi = float((s50 + hi_k * a14).iloc[-1])
-        if np.isfinite(ylo) and np.isfinite(yhi):
-            _zs.append(dict(type='rect', xref='x', yref='y', x0=xf[0], x1=xf[ZONE_W], y0=ylo, y1=yhi, layer='below',
-                            line=dict(width=0), fillcolor=f'rgba(168,159,149,{a})'))
-    for k_out in ((2, 5), (-1, -5)):                   # thin outline around the upper and lower block
-        ya_ = float((s50 + k_out[0] * a14).iloc[-1]); yb_ = float((s50 + k_out[1] * a14).iloc[-1])
-        if np.isfinite(ya_) and np.isfinite(yb_):
-            _zs.append(dict(type='rect', xref='x', yref='y', x0=xf[0], x1=xf[ZONE_W], y0=ya_, y1=yb_, layer='below',
-                            line=dict(width=0.6, color='rgba(168,159,149,0.35)'), fillcolor='rgba(0,0,0,0)'))
-    for z_ in _zs:
-        fig.add_shape(**z_)
+    # 8.22.0 (13 Dec 2026, Fabio): the MA band of his TradingView chart ("Epistruct MA Band" v1.0, his settings): five
+    #    layers between the six averages (EMA 10 · 21 · SMA 50 · EMA 126 · SMA 200 · 250), teal where the faster average
+    #    is above the slower, orange where below; the fastest layer the most opaque. Under the candles. Replaces the
+    #    8.13.1 ATR zone strip (the ATR levels are now short lines with tags, below).
+    wm_name = str(name or '')                 # the marker loop below reuses the variable `name`
+    mas = ribbon_mas(c)
+    for k_ in range(len(RIBBON) - 1):
+        a_, b_ = mas[k_].iloc[-BARS:].to_numpy(float), mas[k_ + 1].iloc[-BARS:].to_numpy(float)
+        al_ = max(RB_ALPHA0 - RB_STEP * k_, 0.02)
+        for up_, rgb_ in ((True, RB_UP), (False, RB_DN)):
+            px_, py_ = ribbon_polys(x, a_, b_, up_)
+            if not px_:
+                continue
+            fig.add_trace(go.Scatter(x=px_, y=py_, mode='lines', fill='toself', line=dict(width=0),
+                                     fillcolor=f'rgba({rgb_},{al_:.2f})', hoverinfo='skip', showlegend=False))
 
     # candles: teal up / orange down (v8, 15 Nov 2026: the SPY phase colours are gone; the phase lives on the MRS card)
     ph_all = spy_phase(spy)                     # still used for the breakout-in-dip-zone marker
@@ -312,36 +368,40 @@ def figure(h: pd.DataFrame, ticker: str, height: int = 520, base: dict = None, s
     fig.add_trace(go.Scatter(x=xf, y=[float(c.iloc[-1])] * FUTURE, mode='markers', marker=dict(opacity=0),
                              hoverinfo='skip', showlegend=False))
 
-    # moving averages (v8, 15 Nov 2026: Fabio's original set): EMA 21 light teal, SMA 50 bright grey,
-    # SMA 200 orange, SMA 250 dashed orange
-    fig.add_trace(go.Scatter(x=x, y=e21.iloc[-BARS:], name='EMA 21', mode='lines',
-                             line=dict(color=E21_COL, width=1.3), hoverinfo='skip'))
-    fig.add_trace(go.Scatter(x=x, y=s50.iloc[-BARS:], name='SMA 50', mode='lines',
-                             line=dict(color=S50_COL, width=1.3), hoverinfo='skip'))
-    fig.add_trace(go.Scatter(x=x, y=s200.iloc[-BARS:], name='SMA 200', mode='lines',
-                             line=dict(color=S200_COL, width=1.5), hoverinfo='skip'))
-    fig.add_trace(go.Scatter(x=x, y=s250.iloc[-BARS:], name='SMA 250', mode='lines',
-                             line=dict(color=S200_COL, width=1.2, dash='dash'), hoverinfo='skip'))
+    # 8.22.0: the six averages as lines, off by default as on his TradingView chart: one trace (lines split by gaps),
+    #    so one legend click shows them all without a legend group (8.14.1: groups stacked the legend)
+    _mx, _my = [], []
+    for s_ in mas:
+        _mx += x + [None]
+        _my += [float(v_) if np.isfinite(v_) else None for v_ in s_.iloc[-BARS:].to_numpy(float)] + [None]
+    fig.add_trace(go.Scatter(x=_mx, y=_my, name='MA lines', mode='lines', visible='legendonly', hoverinfo='skip',
+                             connectgaps=False, line=dict(color=f'rgba({MA_LINE},0.40)', width=1)))
     if np.isfinite(lv['hi52']):
         fig.add_trace(go.Scatter(x=[x[0], x[-1]], y=[lv['hi52']] * 2, name=f'52W hi {lv["hi52"]:,.2f}', mode='lines',
                                  visible='legendonly', line=dict(color=HI52_COL, width=1, dash='dash'), hoverinfo='skip'))
-    if np.isfinite(lv['hi21']):     # v8.3.0: visible, dotted, last H21_N sessions (the breakout level), as in TradingView
-        xh = x[-H21_N:]
-        fig.add_trace(go.Scatter(x=xh, y=[lv['hi21']] * len(xh), name=f'21D hi {lv["hi21"]:,.2f}', mode='lines',
-                                 line=dict(color=HI20_COL, width=1, dash='dot'), hoverinfo='skip'))
-
-    # v8.3.0: zone labels at the right edge (the dotted ATR lines are gone) and the 21D high label
-    lab_x, lab_y, lab_t, lab_c = [], [], [], []
-    for k in (-1, -2, -3, -5, 2, 3, 5):
+    # 8.22.0 (as Ext·RS v8.3): ATR(14) levels from the SMA 50 (+5 / +3 / +2 / −1 / −2 / −3 / −5, last session) as short
+    #    lines right of the last candle, each with a tag "+2 ATR 774.84"; the 21-day high (the breakout level) as a
+    #    dashed sand line over the last sessions with its tag "21D 763.04". Tags are kept apart; lines sit on the level.
+    lv_x0, lv_x1 = xf[LV_GAP], xf[LV_GAP + LV_LEN]
+    lab_y, lab_t, lab_c = [], [], []
+    for k in (5, 3, 2, -1, -2, -3, -5):
         yk = float((s50 + k * a14).iloc[-1])
-        if np.isfinite(yk):
-            lab_x.append(xf[ZONE_W]); lab_y.append(yk); lab_t.append(f'{"+" if k > 0 else "−"}{abs(k)} ATR')
-            lab_c.append(ATR_UP_COL if k > 0 else ATR_DN_COL)
+        if not np.isfinite(yk):
+            continue
+        fig.add_trace(go.Scatter(x=[lv_x0, lv_x1], y=[yk, yk], mode='lines', line=dict(color=LV_COL, width=1),
+                                 hoverinfo='skip', showlegend=False))
+        lab_y.append(yk); lab_c.append(LV_TXT)
+        lab_t.append(f'{"+" if k > 0 else "−"}{abs(k)} ATR {yk:,.2f}')
     if np.isfinite(lv['hi21']):
-        lab_x.append(xf[ZONE_W]); lab_y.append(float(lv['hi21'])); lab_t.append(f'21D {lv["hi21"]:,.2f}'); lab_c.append(HI20_COL)
-    if lab_x:
-        fig.add_trace(go.Scatter(x=lab_x, y=lab_y, mode='text', text=lab_t, textposition='middle right',
-                                 textfont=dict(size=9, color=lab_c), showlegend=False,     # 8.14.1: no legend group (it stacked the legend)
+        xh = x[-H21_SHORT:] + xf[:LV_GAP + LV_LEN + 1]
+        fig.add_trace(go.Scatter(x=xh, y=[lv['hi21']] * len(xh), name=f'21D hi {lv["hi21"]:,.2f}', mode='lines',
+                                 line=dict(color=HI21_COL, width=1, dash='dash'), hoverinfo='skip', showlegend=False))
+        lab_y.append(float(lv['hi21'])); lab_t.append(f'21D {lv["hi21"]:,.2f}'); lab_c.append(HI21_COL)
+    if lab_y:
+        _lo = float(np.nanmin([v['Low'].min()] + lab_y)); _hi = float(np.nanmax([v['High'].max()] + lab_y))
+        _gap = (_hi - _lo) * 11.0 / max(height * (0.78 if 'Volume' in v.columns else 0.96) - 16, 100)
+        fig.add_trace(go.Scatter(x=[lv_x1] * len(lab_y), y=spread_tags(lab_y, _gap), mode='text', text=lab_t,
+                                 textposition='middle right', textfont=dict(size=9, color=lab_c), showlegend=False,
                                  hoverinfo='skip', cliponaxis=False))
 
     # markers (same rules as the scanner and the TradingView indicator)
@@ -397,6 +457,16 @@ def figure(h: pd.DataFrame, ticker: str, height: int = 520, base: dict = None, s
                   line=dict(color=_col, width=0.8, dash='dot'))
     fig.add_annotation(xref='paper', yref='y', x=1, y=_lc, text=f'{_lc:,.2f}', showarrow=False, xanchor='left',
                        yanchor='middle', xshift=2, bgcolor=_col, borderpad=2, font=dict(size=10, color='#0a0a0a'))
+
+    # 8.22.0 (Fabio): watermark as on TradingView: "TICKER, 1D" and the name under it, faint, centred on the price pane
+    _ym = 0.61 if has_vol else 0.5
+    _ws = max(int(height * 0.085), 24)
+    _wf = "Barlow, 'Helvetica Neue', Arial, sans-serif"
+    fig.add_annotation(xref='paper', yref='paper', x=0.5, y=_ym + 0.01, text=f'{ticker}, 1D', showarrow=False,
+                       xanchor='center', yanchor='bottom', font=dict(size=_ws, color=WM_COL, family=_wf))
+    if wm_name:
+        fig.add_annotation(xref='paper', yref='paper', x=0.5, y=_ym - 0.01, text=wm_name.upper(), showarrow=False,
+                           xanchor='center', yanchor='top', font=dict(size=max(int(_ws * 0.42), 11), color=WM_COL, family=_wf))
 
     # month ticks on the category axis: first session of each month
     first = ~v.index.to_period('M').duplicated()

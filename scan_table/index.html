@@ -44,18 +44,35 @@ function act() { try { window.parent.__mrsActiveTable = 'scan'; } catch (x) {} }
 function isAct() { try { var a = window.parent.__mrsActiveTable; return !a || a === 'scan'; } catch (x) { return true; } }
 // ↑ / ↓ move the selection (and the chart) one row, in the table's current sort order. Active once you have clicked a
 // row or while the mouse is over the table; a click elsewhere on the page or Esc switches it off.
+// 8.22.0: one step function for the keys and the previous / next bar above the chart (scan_view.NAV_HTML).
+// ← / → step without clicking the table first (not while typing in a field, not while the watchlist table is active).
+function rowsNow() { return Array.from(document.querySelectorAll('#mt tbody tr[data-t]')); }
+function posNow() {
+  var rows = rowsNow(); if (!rows.length) return null;
+  var i = rows.findIndex(function (r) { return r.dataset.t === selected; });
+  return [i < 0 ? 0 : i, rows.length, rows[i < 0 ? 0 : i].dataset.t];
+}
+function step(d) {
+  var rows = rowsNow(); if (!rows.length) return false;
+  var i = rows.findIndex(function (r) { return r.dataset.t === selected; });
+  if (i < 0) i = 0;                            // nothing picked yet: the chart shows the first row
+  var j = Math.max(0, Math.min(rows.length - 1, i + d));
+  if (j === i && selected) return true;
+  move(rows, j);
+  return true;
+}
 function onKey(e) {
   if (e.key === 'Escape') { armed = false; return; }
-  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
-  if (!armed || !isAct()) return;
+  var lr = e.key === 'ArrowLeft' || e.key === 'ArrowRight';
+  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && !lr) return;
+  if ((!armed && !lr) || !isAct()) return;
   var tg = e.target || {}, tag = (tg.tagName || '').toUpperCase();
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tg.isContentEditable) return;
-  var rows = Array.from(document.querySelectorAll('#mt tbody tr[data-t]'));
-  if (!rows.length) return;
-  var i = rows.findIndex(function (r) { return r.dataset.t === selected; });
-  var j = i < 0 ? 0 : Math.max(0, Math.min(rows.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)));
+  if (lr && tg.closest && tg.closest('[role="slider"],[role="tablist"],[role="radiogroup"]')) return;
   e.preventDefault();
-  if (j === i) return;
+  step((e.key === 'ArrowDown' || e.key === 'ArrowRight') ? 1 : -1);
+}
+function move(rows, j) {
   var w = document.querySelector('#root .wrap'), r = rows[j], th = document.querySelector('#mt thead');
   if (w) {                                     // keep the row in view inside the table only (never scroll the page)
     var top = r.offsetTop - (th ? th.offsetHeight : 0), bot = r.offsetTop + r.offsetHeight;
@@ -64,6 +81,7 @@ function onKey(e) {
   pick(rows[j].dataset.t, false);
 }
 document.addEventListener('keydown', onKey);
+try { window.parent.__mrsScanStep = step; window.parent.__mrsScanPos = posNow; } catch (x) {}
 document.addEventListener('mouseenter', function () { armed = true; act(); });
 document.getElementById('root').addEventListener('mouseenter', function () { armed = true; act(); });
 try {                                          // also when the keyboard focus is on the main page

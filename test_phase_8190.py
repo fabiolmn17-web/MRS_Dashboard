@@ -84,7 +84,7 @@ def test_momentum_fields_carry_phase():
 
 
 def test_scan_table_column():
-    assert scan_view.HEAD[5] == ('Phase', 'c') and scan_view.HEAD[4][0] == '% 52W Hi'
+    assert scan_view.HEAD[6] == ('Phase', 'c') and scan_view.HEAD[5][0] == '% 52W Hi'   # 8.22.0: + Setups at 1
     labels = [scan_view.HEAD[k][0] for k in scan_view.DEFAULT_COLS]
     assert labels == ['Ticker', 'Setup', 'Base / pivot', 'Breakout', 'RS rtg', 'Ext vs SMA50', 'RVOL', 'Earnings',
                       '% 52W Hi', 'Phase', 'Squeeze', 'Industry (rank · state)', 'Heat'], labels
@@ -94,7 +94,7 @@ def test_scan_table_column():
     import re
     row = scan_view._row(r, pd.Timestamp('2026-12-08'), {}, {}, {}, {})
     tds = re.findall(r'<td\b.*?</td>', row, flags=re.S)
-    assert len(tds) == len(scan_view.HEAD) and 'At highs' in tds[5] and '3 sessions ago' in tds[5]
+    assert len(tds) == len(scan_view.HEAD) and 'At highs' in tds[6] and '3 sessions ago' in tds[6]   # 8.22.0
     h, k = scan_view.phase_cell(pd.Series({'phase': 'Breaking down', 'lo60_age': 0}))
     assert '60-day lows' in h and 'Breaking down' not in h and k < 0      # a pre-8.20.0 scan row
     h, k = scan_view.phase_cell(pd.Series({'ticker': 'X'}))       # scans before 8.19.0

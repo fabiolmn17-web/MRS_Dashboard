@@ -96,11 +96,13 @@ def apply(df, sectors=(), industries=(), lead_sec=False, role='Any', sec_score=N
     return df[m]
 
 
-def is_active(sectors=(), industries=(), lead_sec=False, role='Any', etfs=()):
-    return bool(sectors) or bool(industries) or bool(lead_sec) or (role not in (None, '', 'Any')) or bool(etfs)
+def is_active(sectors=(), industries=(), lead_sec=False, role='Any', etfs=(), inds44=()):
+    """8.22.0: inds44 = industries of the Leading / Laggards lists (industry_universe.py)."""
+    return (bool(sectors) or bool(industries) or bool(lead_sec) or (role not in (None, '', 'Any')) or bool(etfs)
+            or bool(inds44))
 
 
-def summary(sectors=(), industries=(), lead_sec=False, role='Any', max_items=3, etfs=()):
+def summary(sectors=(), industries=(), lead_sec=False, role='Any', max_items=3, etfs=(), inds44=()):
     """Short text of the active theme, e.g. 'Technology · Semiconductors, EDP Services · industry leaders'."""
     def _lst(x):
         x = list(x)
@@ -108,6 +110,8 @@ def summary(sectors=(), industries=(), lead_sec=False, role='Any', max_items=3, 
     parts = []
     if sectors:
         parts.append(_lst(sectors))
+    if inds44:                                   # 8.22.0: display names, e.g. 'Water (PHO)'
+        parts.append(_lst(inds44))
     if industries:
         parts.append(_lst(industries))
     if lead_sec:

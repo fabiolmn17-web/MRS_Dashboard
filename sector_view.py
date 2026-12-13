@@ -510,6 +510,14 @@ def count_cell(cid: str, k: str, m, what: str) -> str:
             f'{m["n"]}<span class="of">/{m["tot"]}</span></label>')
 
 
+def name_cell(cid: str, k: str, name: str) -> str:
+    """8.22.0 (Fabio): the industry name in the Leading / Laggards lists as a link: in the two-way component it sets
+    the scanner to All stocks + this industry (k = 'I|<ETF>'). Class ick: it does not open the names row."""
+    return (f'<input type="checkbox" class="mck ick" id="{_e(cid)}" data-k="{_e(k)}">'
+            f'<label for="{_e(cid)}" class="ilink" title="Open every stock of this industry in the scanner '
+            f'(All stocks), with or without a setup"><b>{_e(name)}</b></label>')
+
+
 def dip_list(m) -> str:
     """The names under a laggard-industry row: Deep dip triggers first, then the watch list."""
     if not m or not m.get('n'):

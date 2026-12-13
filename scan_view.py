@@ -171,7 +171,7 @@ def phase_counts_html(n_uni: int, hi_u: int, bd_u: int, n_mom: int, hi_m: int, b
             + ev('Descriptive') + '</div>')
 
 
-HEAD = [('Ticker', 'l'), ('Heat', 'c'), ('Sector', 'l'), ('Close', ''), ('% 52W Hi', ''), ('Phase', 'c'), ('RS label (held)', 'l'),
+HEAD = [('Ticker', 'l'), ('Setups', 'l'), ('Heat', 'c'), ('Sector', 'l'), ('Close', ''), ('% 52W Hi', ''), ('Phase', 'c'), ('RS label (held)', 'l'),
         ('RS 3M', ''), ('RS 1M', ''), ('RS rtg', ''), ('Ext vs SMA50', ''), ('Momentum', 'c'), ('5-day', ''), ('RVOL', ''), ('Growth', 'c'),
         ('EPS QoQ', ''), ('Setup', 'l'), ('Squeeze', 'c'), ('Base / pivot', 'l'), ('Breakout', 'c'), ('Earnings', ''),
         ('Industry (rank · state)', 'l')]
@@ -453,6 +453,59 @@ def _p50_os_chip(r) -> str:
             f'padding:0 4px;border-radius:3px;">✕ oversold</span>')
 
 
+# 8.22.0 (13 Dec 2026, Fabio): the scans can be combined, so each row says which scans of its side it is in
+SETUP_CHIPS = {'DD': (TEAL, 'Deep dip (trigger, or on watch when the scan shows the watch list)'),
+               'PB': (TEAL, 'Pullback to a rising 20- or 50-day SMA (momentum list)'),
+               'BASE': (TEAL, 'Live base: in the base or near the pivot (momentum list, RS rating 70+)'),
+               'BO': (TEAL, 'Breakout in the last 5 sessions, still above the pivot (momentum list, RS rating 70+)'),
+               'MOM': (DIM, 'On the momentum list'),
+               'SHORT': (ORANGE, 'On the short list'),
+               'BASE↓': (ORANGE, 'Live bear base'),
+               'BD': (ORANGE, 'Breakdown in the last 5 sessions'),
+               'RALLY': (ORANGE, 'Rally to a falling 20- or 50-day SMA (short list)')}
+
+
+def setups_codes(masks: dict, index) -> pd.Series:
+    """8.22.0: per row, the codes of every scan mask it is in, in the dict's order, joined with '|' ('' = none)."""
+    out = pd.Series('', index=index, dtype=object)
+    for code, m in masks.items():
+        m = pd.Series(m, index=index).fillna(False).astype(bool)
+        out = out.where(~m, out.where(out == '', out + '|') + code)
+    return out
+
+
+def setups_cell(r):
+    """8.22.0: chips for the row's '_setups' codes; sort value = number of setups (the list chip counts a tenth)."""
+    codes = [c for c in _s(r.get('_setups')).split('|') if c in SETUP_CHIPS]
+    if not codes:
+        return '<span style="color:#6e675f;">—</span>', 0
+    h = ''.join(f'<span title="{_e(SETUP_CHIPS[c][1])}" style="display:inline-block;border:1px solid {SETUP_CHIPS[c][0]}66;'
+                f'color:{SETUP_CHIPS[c][0]};border-radius:3px;padding:0 4px;margin-right:3px;font-size:0.64rem;'
+                f'font-family:IBM Plex Mono,monospace;">{_e(c)}</span>' for c in codes)
+    k = sum(1.0 if c not in ('MOM', 'SHORT') else 0.1 for c in codes)
+    return h, round(k, 1)
+
+
+# 8.22.0: previous / next bar above the scan chart. It steps the scan table (scan_table/index.html exposes
+#    __mrsScanStep / __mrsScanPos on the page), so it follows the table's current sort, like the arrow keys.
+NAV_HTML = """<div id="nv" style="display:flex;align-items:center;gap:10px;font-family:Barlow,system-ui,sans-serif;
+font-size:13px;color:#a89f95;margin:0;">
+<button id="pv" title="Previous name (← key)">&#9664;</button><span id="ps" style="min-width:64px;text-align:center;
+font-family:'IBM Plex Mono',monospace;color:#f3ece2;">&ndash;</span><button id="nx" title="Next name (→ key)">&#9654;</button>
+<span style="font-size:11px;color:#6e675f;">← / → keys · the table's order</span></div>
+<style>body{margin:0;background:transparent;} button{background:#121212;color:#f3ece2;border:1px solid #6e675f;
+border-radius:6px;padding:1px 12px;font-size:12px;cursor:pointer;} button:hover{border-color:#e3b48e;color:#e3b48e;}</style>
+<script>
+var P = window.parent;
+function upd() { try { var r = P.__mrsScanPos && P.__mrsScanPos();
+  document.getElementById('ps').textContent = r ? (r[0] + 1) + ' of ' + r[1] : '\u2013'; } catch (e) {} }
+function go(d) { try { if (P.__mrsScanStep) P.__mrsScanStep(d); } catch (e) {} setTimeout(upd, 60); }
+document.getElementById('pv').onclick = function () { go(-1); };
+document.getElementById('nx').onclick = function () { go(1); };
+setInterval(upd, 400); upd();
+</script>"""
+
+
 def setup_cell(r):
     html, rank = _setup_cell_raw(r)
     os_ = _p50_os_chip(r)
@@ -563,6 +616,8 @@ def _row(r, today, sec_label, sec_score, leader_hold, yf_to_sector, clickable=Fa
     p52c = DIM if _nan(p52) else TEAL if float(p52) > -0.05 else COPPER if float(p52) > -0.15 else ORANGE_M
     h += f'<tr data-t="{_e(t)}">' if clickable else '<tr>'
     h += f'<td class="l" data-s="{_e(t)}" title="{_e(_s(r.get("name")))}"><b>{_e(t)}</b></td>'
+    su_c, su_k = setups_cell(r)                     # 8.22.0: every chosen-side scan the stock is in
+    h += f'<td class="l" data-s="{su_k}">{su_c}</td>'
     hs_ = r.get('heat_score')                       # heat score 1-100 (heat_score.py, 4 Nov 2026)
     if _nan(hs_):
         h += '<td class="c" data-s="-999"><span style="color:#6e675f;">—</span></td>'
@@ -619,14 +674,15 @@ def _row(r, today, sec_label, sec_score, leader_hold, yf_to_sector, clickable=Fa
 # for callers. v6.4 (14 Nov 2026): 12 default columns in this order (page inventory, Fabio's choice): Ticker, Setup,
 # Base / pivot, Breakout, RS rtg, Ext vs SMA50, RVOL, Earnings, % 52W Hi, then Squeeze, Industry, Heat; 8.19.0: Phase
 # after % 52W Hi (indices from 5 on moved up by one).
-DEFAULT_COLS = [0, 16, 18, 19, 9, 10, 13, 20, 4, 5, 17, 21, 1]
+# 8.22.0: + the Setups column at 1 (indices from 1 on moved up by one; the list itself is unchanged)
+DEFAULT_COLS = [0, 17, 19, 20, 10, 11, 14, 21, 5, 6, 18, 22, 2]
 
 
 def build_html(df: pd.DataFrame, sec_label: dict, sec_score: dict, leader_hold: dict, yf_to_sector: dict,
                clickable: bool = False, cols: list = None) -> str:
     """df: filtered scan rows. sec_label/sec_score: display sector -> held label / score.
     leader_hold: ticker -> industry ETF on the buy-leaders list whose top 10 holds it.
-    cols: indices into HEAD to show, in this order (None = all 22)."""
+    cols: indices into HEAD to show, in this order (None = all 23; 8.22.0: + Setups)."""
     today = pd.Timestamp.today().normalize()
     idx = list(range(len(HEAD))) if cols is None else list(cols)
     css = CSS if cols is None else CSS.replace('min-width:1490px', 'min-width:%dpx' % max(700, 70 * len(idx)))

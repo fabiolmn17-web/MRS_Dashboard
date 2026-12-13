@@ -47,6 +47,7 @@ import chart_view
 import watchlist
 import etf_names               # 8.16.2 (28 Nov 2026): ETF ticker next to every sector / industry name
 import theme_filter            # 8.12.0 (25 Nov 2026): scanner theme filter (sectors, industry groups)
+import industry_universe       # 8.22.0 (13 Dec 2026): the 44 list industries on the whole universe
 import tv_export               # 8.13.0 (26 Nov 2026): TradingView watchlist export (scanner list, watchlist)
 import internals_view          # 8.20.0 (9 Dec 2026): Market internals section (like-for-like breadth pairs)
 
@@ -994,10 +995,13 @@ def _sv_apply(ev):
     kind, val = k.split('|', 1)
     if on:
         # 8.18.0: 'D|<ETF>' (laggards list) -> the Deep dip scan for that basket: triggers, or the watch list without one
-        st.session_state['ms_scan'] = 'L_dip' if kind == 'D' else 'L_all'
+        # 8.22.0: 'I|<ETF>' (an industry name in the Leading / Laggards lists) -> All stocks + that industry
+        _k0 = 'L_dip' if kind == 'D' else ('L_uni' if kind == 'I' else 'L_all')
+        st.session_state['ms_scan'], st.session_state['ms_sel'] = _k0, [_k0]
         st.session_state['ms_th_sec'] = [val] if kind == 'S' else []
         st.session_state['ms_th_ind'] = []
         st.session_state['ms_th_etf'] = [val] if kind in ('E', 'D') else []
+        st.session_state['ms_th_i44'] = [val] if kind == 'I' else []
         st.session_state['ms_th_lead'] = False
         st.session_state['ms_th_role'] = theme_filter.ROLE_OPTS[0]
         if kind == 'D':
@@ -1009,6 +1013,8 @@ def _sv_apply(ev):
             st.session_state['ms_th_sec'] = []
         if kind in ('E', 'D') and st.session_state.get('ms_th_etf') == [val]:
             st.session_state['ms_th_etf'] = []
+        if kind == 'I' and st.session_state.get('ms_th_i44') == [val]:
+            st.session_state['ms_th_i44'] = []
         st.session_state['_sv_active'] = None
 
 
@@ -1427,7 +1433,7 @@ def _wl_inner():
     if h is None or len(h) < 30:
         st.info(f'No price history for {pick}.')
         return
-    fig = chart_view.figure(h, pick, height=640, spy=_chart_history('SPY'))       # 4 Nov 2026: as tall as the side panel next to it
+    fig = chart_view.figure(h, pick, height=640, spy=_chart_history('SPY'), name=_chart_name(pick))       # 4 Nov 2026: as tall as the side panel next to it
     r = d[d['ticker'] == pick].iloc[0]
     for val, col, lbl in ((r['trigger'], '#85cac5', 'trigger'), (r['stop'], '#f4a062', 'stop')):
         if pd.notna(val):
@@ -1454,10 +1460,24 @@ _CHART_CFG = {'displayModeBar': True, 'displaylogo': False, 'scrollZoom': True,
               'modeBarButtonsToRemove': ['lasso2d', 'select2d', 'autoScale2d', 'toImage']}
 
 
+def _chart_name(t):
+    """8.22.0: company / fund name for the chart watermark: the nightly scan, else the industry holdings file."""
+    for _df in (_scan_df, _hold_df):
+        try:
+            if _df is not None and {'ticker', 'name'} <= set(_df.columns):
+                _n = _df.loc[_df['ticker'].astype(str) == str(t), 'name']
+                if len(_n) and isinstance(_n.iloc[0], str) and _n.iloc[0].strip():
+                    return _n.iloc[0].strip()
+        except Exception:
+            pass
+    return ''
+
+
 def _scan_chart_panel(tickers):
     t = st.session_state.get('scan_pick')
     if not t or t not in tickers:
         t = tickers[0]
+    components.html(scan_view.NAV_HTML, height=30)      # 8.22.0 (Fabio): previous / next through the list
     h = _chart_history(t)
     if h is None or len(h) < 30:
         st.info(f'No price history for {t}.')
@@ -1477,18 +1497,20 @@ def _scan_chart_panel(tickers):
         f' · vs 52W high <b style="color:#e3b48e;">{_d(lv["hi52"])}</b> · vs 21D high <b style="color:#9b958f;">{_d(lv["hi21"])}</b></div>',
         unsafe_allow_html=True)
     _wl_star(t, 'wl_star_scan')
-    chart_view.show(st, components, chart_view.figure(h, t, height=520, spy=_chart_history('SPY')), 'scan_chart', _CHART_CFG)
-    st.markdown('<div style="font-size:0.66rem;color:#9b958f;">Daily, last 12 months, drawn like the TradingView '
-                'Ext·RS indicator. Candles in the SPY phase colour (same replay as the Today card): Dip zone, Recovery, '
-                'Trend, Out; hollow = up day, filled = down day. SMA 50, 200, 250 (dashed); dotted lines = SMA 50 ± 2 to 5 '
-                'ATR(14) over the last 20 sessions. ▲ Deep dip trigger (grey: the 2 ATR stop is wider than 10%), '
-                '● breakout while SPY is in Dip zone / Recovery (stocks; lagged a random entry), ✕ 50-day reclaim after '
-                'RSI &lt; 35 (R1, avoid). Prices = confirmed 10/10 swing highs and lows. Click the legend for the EMA 21, '
-                'the 52W high and the 21D high. Base (if any): shaded box, cup line and handle, dashed pivot line (found '
-                'on these unadjusted prices; the table\'s pivot comes from the scan\'s dividend-adjusted prices and can '
-                'differ by the dividends since). Click a row in the table (or use the ↑ / ↓ keys) to switch; drag a box '
-                'or use the mouse wheel to zoom, double-click for the full 12 months. The zoom is kept when you switch '
-                'tickers.</div>', unsafe_allow_html=True)
+    chart_view.show(st, components, chart_view.figure(h, t, height=520, spy=_chart_history('SPY'), name=_chart_name(t)),
+                    'scan_chart', _CHART_CFG)
+    st.markdown('<div style="font-size:0.66rem;color:#9b958f;">Daily, last 12 months, drawn like the TradingView chart '
+                '(8.22.0): the MA band (EMA 10 · 21 · SMA 50 · EMA 126 · SMA 200 · 250; teal where the faster average is '
+                'above the slower, orange where below, the fastest layer the most opaque); click "MA lines" in the legend '
+                'for the six averages. Right of the last candle: SMA 50 ± ATR(14) levels (+5 / +3 / +2 / −1 / −2 / −3 / −5) '
+                'and the 21-day high (the breakout level), each with its price. Hollow = up day, filled = down day. '
+                '▲ Deep dip trigger (grey: the 2 ATR stop is wider than 10%), ● breakout while SPY is in Dip zone / '
+                'Recovery (stocks; lagged a random entry), ✕ 50-day reclaim after RSI &lt; 35 (R1, avoid). Prices = '
+                'confirmed 10/10 swing highs and lows. Base (if any): shaded box, cup line and handle, dashed pivot line '
+                '(found on these unadjusted prices; the table\'s pivot comes from the scan\'s dividend-adjusted prices and '
+                'can differ by the dividends since). ◀ / ▶ above (or ← / →, ↑ / ↓ after a click in the table) step '
+                'through the list in the table\'s order; drag a box or use the mouse wheel to zoom, double-click for the '
+                'full 12 months. The zoom is kept when you switch tickers.</div>', unsafe_allow_html=True)
 
 
 @st.cache_data(ttl=1800, show_spinner=False)
@@ -1770,7 +1792,8 @@ def _scan_lookup(sd, sec_label, sec_score, leader_hold):
     if h is not None and len(h) >= 30:
         with c_ch:
             _wl_star(t, 'wl_star_lookup')
-            chart_view.show(st, components, chart_view.figure(h, t, height=360, spy=_chart_history('SPY')), 'lookup_chart', _CHART_CFG)
+            chart_view.show(st, components, chart_view.figure(h, t, height=360, spy=_chart_history('SPY'), name=_chart_name(t)),
+                            'lookup_chart', _CHART_CFG)
     st.markdown('<div style="height:6px;"></div>', unsafe_allow_html=True)
 
 
@@ -1962,6 +1985,10 @@ if _scan_df is not None and len(_scan_df) > 0:
     _heat = _num('heat_score').where(_liq)
     _hot_idx = _heat.where(_fl).dropna().sort_values(ascending=False).index[:50]
     _cold_idx = _heat.where(_fs).dropna().sort_values(ascending=True).index[:50]
+    # 8.22.0 (13 Dec 2026, Fabio): All stocks = every scanned stock with 50-day average volume >= 500K (unknown passes),
+    #    with or without a setup, plus the squeeze / earnings filters. No ADR% floor: calm leaders (REITs, water,
+    #    insurers) fail ADR% >= 3 (Residential REITs 0 of 18, Water 2 of 12 on 11 Dec). Highest RS rating first.
+    _q_uni = (_av.isna() | (_av >= 500_000)) & _fl
 
     _SCANS = {
         'L_all': ('Momentum list', int(_m_long.sum()), 'long',
@@ -2001,6 +2028,10 @@ if _scan_df is not None and len(_scan_df) > 0:
         'L_hot': ('Hot 50', len(_hot_idx), 'long',
                   'The 50 highest heat scores across all scanned stocks that pass the liquidity filter (any list): where '
                   'to look for setups. The list itself had no return edge (2009–26). Descriptive.'),
+        'L_uni': ('All stocks', int(_q_uni.sum()), 'long',
+                  'Every scanned stock with 50-day average volume of 500K or more, with or without a setup: to browse a '
+                  'sector or an industry. No ADR% floor here, so calm names (REITs, utilities, insurers) are in. The Setups '
+                  'column shows the setups a name is in. Highest RS rating first. Not a buy list.'),
         'S_bases': ('Bases', int(_q_sb.sum()), 'short',
                     'Short list stocks (held RS −1 or lower, below the 200-day, 50 < 200; RS rating 30 or lower) in a '
                     'live bear base: the same base rules upside down, under a pivot low. In the base, or within 1.5 ATR '
@@ -2023,42 +2054,54 @@ if _scan_df is not None and len(_scan_df) > 0:
     }
     # 8 Nov 2026: Deep rip (short mirror lost money, Tested) and Cold 50 (coldest names did not lag) removed
     # v6.4 (14 Nov 2026): long scans in order of the evidence; Hot 50 merged into the momentum list; shorts folded
-    _LONG_K, _SHORT_K = ['L_dip', 'L_pb', 'L_bases', 'L_bo', 'L_all'], ['S_all', 'S_bases', 'S_bd', 'S_rally']
+    _LONG_K, _SHORT_K = ['L_dip', 'L_pb', 'L_bases', 'L_bo', 'L_all', 'L_uni'], ['S_all', 'S_bases', 'S_bd', 'S_rally']
     for _k_rm in ('S_dip', 'S_cold', 'L_hot'):
         _SCANS.pop(_k_rm, None)
-    if st.session_state.get('ms_scan') not in _SCANS:
-        st.session_state['ms_scan'] = 'L_dip'
-    _fmt_scan = lambda k: _SCANS[k][0] if k in ('L_hot', 'S_cold') else f'{_SCANS[k][0]}  {_SCANS[k][1]}'
+    # 8.22.0 (13 Dec 2026, Fabio): several scans at once, one side at a time. ms_sel = the chosen scans, in pill order; a
+    #    stock is listed when it is in ANY of them (Setups column). All stocks stands alone: choosing it clears the
+    #    setups, choosing a setup clears it. ms_scan (the first chosen) is kept for the single-scan code paths.
+    _sel = [k for k in (st.session_state.get('ms_sel') or [st.session_state.get('ms_scan') or 'L_dip']) if k in _SCANS]
+    if not _sel:
+        _sel = ['L_dip']
+    _sel = [k for k in _sel if _SCANS[k][2] == _SCANS[_sel[0]][2]]   # never long and short together
+    st.session_state['ms_sel'], st.session_state['ms_scan'] = _sel, _sel[0]
+    _fmt_scan = lambda k: f'{_SCANS[k][0]}  {_SCANS[k][1]}'
 
     def _pick(side):
-        v = st.session_state.get('ms_pick_' + side)
-        if v:
-            st.session_state['ms_scan'] = v
-            st.session_state['ms_pick_' + ('short' if side == 'long' else 'long')] = None
-        else:                                           # clicking the active one again keeps it selected
-            st.session_state['ms_pick_' + side] = st.session_state['ms_scan'] if st.session_state['ms_scan'] in \
-                (_LONG_K if side == 'long' else _SHORT_K) else None
+        keys = _LONG_K if side == 'long' else _SHORT_K
+        prev = [k for k in (st.session_state.get('ms_sel') or []) if k in keys]
+        v = [k for k in keys if k in (st.session_state.get('ms_pick_' + side) or [])]     # pill order
+        if 'L_uni' in v and len(v) > 1:
+            v = ['L_uni'] if 'L_uni' not in prev else [k for k in v if k != 'L_uni']
+        if not v:                                       # the last chosen one clicked again: keep it
+            v = prev or [keys[0]]
+        st.session_state['ms_sel'], st.session_state['ms_scan'] = v, v[0]
+        st.session_state['ms_pick_' + side] = v
+        st.session_state['ms_pick_' + ('short' if side == 'long' else 'long')] = []
 
-    _cur = st.session_state['ms_scan']
-    st.session_state['ms_pick_long'] = _cur if _cur in _LONG_K else None
-    st.session_state['ms_pick_short'] = _cur if _cur in _SHORT_K else None
+    st.session_state['ms_pick_long'] = [k for k in _sel if k in _LONG_K]
+    st.session_state['ms_pick_short'] = [k for k in _sel if k in _SHORT_K]
+    _cur = _sel[0]
     _c1, _c2, _c5 = st.columns([2.4, 1.4, 0.9])
-    _c3 = st.expander('More filters: squeeze, base faults, correction, depth', expanded=_show_all)   # v6.4
+    _c3 = st.expander('More filters: squeeze, base faults, correction, depth, ETF basket', expanded=_show_all)   # v6.4
     if hasattr(st, 'pills'):
         with _c1:
             st.markdown(state_view.scan_strip_html(_v8), unsafe_allow_html=True)   # v8.1.0: how each scan did here
-            st.pills('Long  ·  momentum list', _LONG_K, format_func=_fmt_scan, selection_mode='single',
-                     key='ms_pick_long', on_change=_pick, args=('long',))
+            st.pills('Long  ·  one or more (a stock shows if it is in any)', _LONG_K, format_func=_fmt_scan,
+                     selection_mode='multi', key='ms_pick_long', on_change=_pick, args=('long',))
         with _c2:
             with st.expander('Short scans · tested (SB1): avoid in the dip window', expanded=(_cur in _SHORT_K) or _show_all):   # v8.1.0 label; not locked
-                st.pills('Short  ·  short list', _SHORT_K, format_func=_fmt_scan, selection_mode='single',
+                st.pills('Short  ·  one or more', _SHORT_K, format_func=_fmt_scan, selection_mode='multi',
                          key='ms_pick_short', on_change=_pick, args=('short',))
-    else:                                               # older Streamlit
+    else:                                               # older Streamlit: one scan at a time
         with _c1:
-            st.session_state['ms_scan'] = st.radio('Scan', _LONG_K + _SHORT_K, format_func=lambda k: (
+            _one = st.radio('Scan', _LONG_K + _SHORT_K, format_func=lambda k: (
                 'Long · ' if k in _LONG_K else 'Short · ') + _fmt_scan(k), horizontal=True,
                 index=(_LONG_K + _SHORT_K).index(_cur))
-    _scan = st.session_state['ms_scan']
+            _sel = [_one]
+            st.session_state['ms_sel'], st.session_state['ms_scan'] = _sel, _one
+    _scan = _sel[0]
+    _side = _SCANS[_scan][2]
     _SQ_OPTS = ['Any', 'In a squeeze (any level)', 'Mid or High compression', 'High compression only',
                 'Squeeze started today', 'Squeeze fired today'] if _has_sqz else ['Any', 'In a squeeze (any level)']
     with _c3:
@@ -2072,8 +2115,17 @@ if _scan_df is not None and len(_scan_df) > 0:
     #    sectors, industry role. Brings back the filters removed on 7 Nov (1bbada3). The counts are this scan's stocks.
     _mask = {'L_all': _m_long, 'S_all': _m_short, 'L_bases': _q_lb, 'L_pb': _q_lp, 'S_bases': _q_sb, 'S_rally': _q_sr,
              'L_bo': _q_lbo, 'S_bd': _q_sbd,
-             'L_dip': _q_ld, 'S_dip': _q_sd}
-    _v_pre = _sd[_mask[_scan]] if _scan in _mask else _sd
+             'L_dip': _q_ld, 'S_dip': _q_sd, 'L_uni': _q_uni}
+    _none = pd.Series(False, index=_sd.index)
+    _m_sel = _none.copy()
+    for _k_s in _sel:                                  # 8.22.0: any of the chosen scans
+        _m_sel |= _mask.get(_k_s, _none)
+    # 8.22.0: Setups column = every scan of this side the stock is in (same masks, before the theme filter)
+    _SETUP_CODE = {'L_dip': 'DD', 'L_pb': 'PB', 'L_bases': 'BASE', 'L_bo': 'BO', 'L_all': 'MOM',
+                   'S_all': 'SHORT', 'S_bases': 'BASE↓', 'S_bd': 'BD', 'S_rally': 'RALLY'}
+    _sd['_setups'] = scan_view.setups_codes({_SETUP_CODE[k]: _mask[k] for k in (_LONG_K if _side == 'long' else _SHORT_K)
+                                              if k in _SETUP_CODE and k in _mask}, _sd.index)
+    _v_pre = _sd[_m_sel]
     _th_sec_n = theme_filter.sector_col(_v_pre, YF_TO_SECTOR).value_counts().to_dict()
     _th_ind_n = theme_filter.group_col(_v_pre).value_counts().to_dict()
     # 8.17.0: ETF basket = top-10 holdings of industry ETFs (opened from the sector table's momentum column)
@@ -2101,7 +2153,31 @@ if _scan_df is not None and len(_scan_df) > 0:
                                       'With sectors chosen, only their groups are listed. Several groups = one theme '
                                       '(e.g. Semiconductors + Computer Software). The number is how many stocks of '
                                       'this scan sit in each.')
+    # 8.22.0 (Fabio): the 44 industries of the Leading / Laggards lists on the whole universe (industry_universe.py): the
+    #    ETF's top-10 holdings plus scanned stocks whose own industry maps to it. Number = stocks of this scan in each.
+    _i44_df = _ind_df if _ind_df is not None and {'ETF', 'Industry'} <= set(_ind_df.columns) else None
+    if _i44_df is not None and 'Score' in _i44_df.columns:
+        _i44_df = _i44_df.assign(_sc=pd.to_numeric(_i44_df['Score'], errors='coerce')).sort_values('_sc', ascending=False)
+    _i44_opts = list(_i44_df['ETF'].astype(str)) if _i44_df is not None else []
+    _i44_sc = (dict(zip(_i44_df['ETF'].astype(str), _i44_df['_sc'])) if _i44_df is not None and '_sc' in _i44_df.columns
+               else {})
+    _i44_mem = {e: industry_universe.members(_sd, _hold_df, [e]) for e in _i44_opts}
+    _i44_n = {e: len(_i44_mem[e] & _v_pre_tk) for e in _i44_opts}
+    _i44_nm = lambda e: f'{_th_etf_nm.get(e, e)} ({e})'
+    if st.session_state.get('ms_th_i44'):
+        st.session_state['ms_th_i44'] = [e for e in st.session_state['ms_th_i44'] if e in _i44_opts]
     with _t4:
+        _th_i44 = st.multiselect('Industry (Leading / Laggards lists)', _i44_opts, key='ms_th_i44',
+                                 format_func=lambda e: _i44_nm(e) + (f'  ·  {_i44_sc[e]:+.1f}' if pd.notna(_i44_sc.get(e))
+                                                                     else '') + f'  ·  {_i44_n.get(e, 0)}',
+                                 placeholder='All industries',
+                                 help='The 44 industries of the Leading / Laggards lists (industry ETFs), on every scanned '
+                                      'stock: the ETF\'s top-10 holdings plus stocks whose own industry matches (a map of '
+                                      'the stock-level industry names; thematic ETFs such as Cybersecurity or Uranium use '
+                                      'their top 10 only). Label score, then how many stocks of this scan sit in each. '
+                                      'With All stocks: every name of the industry. Clicking an industry name in the '
+                                      'Leading / Laggards lists sets this. Descriptive.')
+    with _c3:                                           # 8.22.0: moved here from the filter row
         _th_etf = st.multiselect('ETF basket (top 10)', _th_etf_opts, key='ms_th_etf',
                                  format_func=lambda e: f'{_th_etf_nm.get(e, e)} ({e})  ·  {_th_etf_n.get(e, 0)}',
                                  placeholder='All', help="The top 10 holdings of an industry ETF (nightly holdings file). "
@@ -2124,15 +2200,15 @@ if _scan_df is not None and len(_scan_df) > 0:
                                   'Neither = no chip. The number is how many stocks of this scan have that phase. '
                                   'Descriptive: the conditions matched chart reads on blind charts; they sort charts, '
                                   'not a tested edge.' + ('' if _has_phase else ' Arrives with the next nightly scan.'))
-    if _scan in ('L_bases', 'S_bases', 'L_bo', 'S_bd'):   # bases v3 (8 Nov 2026): base quality filters
+    if set(_sel) & {'L_bases', 'S_bases', 'L_bo', 'S_bd'}:   # bases v3 (8 Nov 2026): base quality filters; 8.22.0: any chosen
         _b0, _b1, _b2, _b3 = st.columns([1.2, 1.0, 1.3, 1.5])
         with _b0:
-            st.selectbox('Pattern', ['All patterns'] + (_BO_TYPES if _scan in ('L_bo', 'S_bd') else _BASES), index=0,
+            st.selectbox('Pattern', ['All patterns'] + (_BO_TYPES if set(_sel) & {'L_bo', 'S_bd'} else _BASES), index=0,
                          key='ms_bpat',
                          help='One base per stock, in this order: cup with handle, double bottom, VCP, high tight flag, '
                               'ascending base, flat base / tight area (base-on-base when it sits on the prior base, cup '
                               'with handle when it is the handle of an earlier cup), cup still forming (no handle yet), IPO base.')
-        if _scan in ('L_bases', 'L_bo'):
+        if set(_sel) & {'L_bases', 'L_bo'}:
             with _c3:
                 st.markdown('<div style="height:1.75rem;"></div>', unsafe_allow_html=True)
                 st.checkbox('Hide faulty bases', value=False, key='ms_bnofault',
@@ -2143,9 +2219,9 @@ if _scan_df is not None and len(_scan_df) > 0:
                 st.checkbox('Base formed in a market correction', value=False, key='ms_bcorr',
                             help='SPY fell 8% or more (from its high inside the window) while the base formed. Most sound '
                                  'bases in the model book formed during market corrections.')
-    if _scan in ('L_dip', 'S_dip'):                   # 7 Nov 2026 (c): settings of the Deep dip / rip scans
+    if set(_sel) & {'L_dip', 'S_dip'}:                # 7 Nov 2026 (c): settings of the Deep dip / rip scans; 8.22.0: any chosen
         _d0, _d1, _d3 = st.columns([1.2, 1.0, 2.2])
-        if _scan == 'L_dip':
+        if 'L_dip' in _sel:
             with _c3:
                 st.selectbox('Depth of the sell-off', _DIP_DEPTH, index=0, key='ms_dipdepth',
                              help='How far the close is below its own 50-day SMA, in ATR(14) (the downside of the '
@@ -2163,22 +2239,37 @@ if _scan_df is not None and len(_scan_df) > 0:
                 st.markdown('<div style="height:1.9rem;"></div><span style="font-size:0.75rem;color:#e3b48e;">'
                             'The triggers arrive with the next nightly scan: until then this list is empty.</span>',
                             unsafe_allow_html=True)
+    # 8.22.0: one line for the chosen scans; with several, the counts and the overlap, each scan's rule in a fold
+    _nm_sel = ' + '.join(_SCANS[k][0] for k in _sel)
+    if len(_sel) == 1:
+        _what = _html_mod.escape(_SCANS[_scan][3])
+    else:
+        _n_each = [int(_mask.get(k, _none).sum()) for k in _sel]
+        _n_any = int(_m_sel.sum())
+        _what = (f'<b style="color:#f3ece2;">{_n_any}</b> stocks in any of them ({" + ".join(str(n) for n in _n_each)}'
+                 + (f'; {sum(_n_each) - _n_any} matches are a second scan on the same stock' if sum(_n_each) > _n_any else '')
+                 + '). Listed scan by scan in the order of the buttons, each in its own order; the Setups column shows '
+                 'every scan a stock is in.')
     st.markdown(f'<div style="font-size:0.72rem;color:#a89f95;margin:-4px 0 8px 0;">'
-                f'<b style="color:{"#85cac5" if _SCANS[_scan][2] == "long" else "#f4a062"};">'
-                f'{"LONG" if _SCANS[_scan][2] == "long" else "SHORT"} · {_SCANS[_scan][0]}</b> — '
-                f'{_html_mod.escape(_SCANS[_scan][3])}'
-                f' <span style="color:#6e675f;">Liquidity: 50-day volume ≥ 500K and ADR% ≥ 3 on every scan '
-                f'(momentum list {int(_m_long.sum())} of {_n_mom_all}, short list {int(_m_short.sum())} of {_n_short_all}).'
-                f'{_liq_note}</span>'
-                + ('' if 'short_list' in _sd.columns or _SCANS[_scan][2] == 'long' or _scan == 'S_cold' else
+                f'<b style="color:{"#85cac5" if _side == "long" else "#f4a062"};">'
+                f'{"LONG" if _side == "long" else "SHORT"} · {_html_mod.escape(_nm_sel)}</b> — {_what}'
+                f' <span style="color:#6e675f;">Liquidity: 50-day volume ≥ 500K and ADR% ≥ 3 on every setup scan, volume only '
+                f'on All stocks (momentum list {int(_m_long.sum())} of {_n_mom_all}, short list {int(_m_short.sum())} of '
+                f'{_n_short_all}).{_liq_note}</span>'
+                + ('' if 'short_list' in _sd.columns or _side == 'long' else
                    ' <span style="color:#e3b48e;">Bear bases and 20-day rallies arrive with the next nightly scan.</span>')
-                + ('' if 'pb_setup' in _scan_df.columns or _scan != 'L_pb' else
+                + ('' if 'pb_setup' in _scan_df.columns or 'L_pb' not in _sel else
                    ' <span style="color:#e3b48e;">20-day pullbacks arrive with the next nightly scan (50-day only for now).</span>')
                 + '</div>', unsafe_allow_html=True)
+    if len(_sel) > 1:
+        with st.expander('What each chosen scan selects'):
+            st.markdown('<div style="font-size:0.72rem;color:#a89f95;line-height:1.55;">'
+                        + '<br>'.join(f'<b style="color:#f3ece2;">{_html_mod.escape(_SCANS[k][0])}</b> — '
+                                      f'{_html_mod.escape(_SCANS[k][3])}' for k in _sel) + '</div>', unsafe_allow_html=True)
     # v6.3 (13 Nov 2026): one context line from the Market context card (regime → SPY phase → setups), long scans only.
     #    Replaces the 10 Nov SPY-rule guide (base / breakout IN vs OUT), superseded by the S2 study.
     _cx = st.session_state.get('_ctx')
-    if _cx and _cx[2] and _SCANS[_scan][2] == 'long':
+    if _cx and _cx[2] and _side == 'long':
         _rl = exposure_guide.risk_label(_v8.get('code'), _v8.get('f200')) if _v8 else None   # 8.8.0
         _cxh = context_card.scanner_hint(*_cx, label=_rl['label'] if _rl else None, col=_rl['col'] if _rl else None)
         if _cxh:
@@ -2187,20 +2278,23 @@ if _scan_df is not None and len(_scan_df) > 0:
                         f'Setups mark where the trade is wrong, not an edge: the state decides the outcome.'
                         f'</div>', unsafe_allow_html=True)
 
-    if _scan in _mask:
-        _v = _sd[_mask[_scan]]
-    elif _scan == 'L_hot':
-        _v = _sd.loc[_hot_idx]
-    else:
-        _v = _sd.loc[_cold_idx]
-    _v = _v.assign(_side=_SCANS[_scan][2])            # squeeze / earnings / 200-day slope: already in the masks
-    if theme_filter.is_active(_th_sec, _th_ind, _th_lead, _th_role, _th_etf):      # 8.12.0: theme filter
+    # 8.22.0: the rows of every chosen scan; each stock sits in the block of the first chosen scan it is in
+    _blk = pd.Series(np.nan, index=_sd.index)
+    for _i_s, _k_s in enumerate(_sel):
+        _blk = _blk.where(_blk.notna() | ~_mask.get(_k_s, _none), float(_i_s))
+    _v = _sd[_m_sel].assign(_side=_side, _blk=_blk[_m_sel])   # squeeze / earnings / 200-day slope: in the masks
+    # 8.22.0: ETF basket (top 10) and the list industries narrow by ticker; both chosen = names in both
+    _tk_b = theme_filter.basket_tickers(_hold_df, _th_etf) if _th_etf else None
+    _tk_i = set().union(*[_i44_mem.get(e, set()) for e in _th_i44]) if _th_i44 else None
+    _tk_th = _tk_b if _tk_i is None else (_tk_i if _tk_b is None else _tk_b & _tk_i)
+    _i44_lbl = [_i44_nm(e) for e in (_th_i44 or [])]
+    if theme_filter.is_active(_th_sec, _th_ind, _th_lead, _th_role, _th_etf, _th_i44):      # 8.12.0: theme filter
         _n_pre = len(_v)
         _v = theme_filter.apply(_v, _th_sec, _th_ind, _th_lead, _th_role, _sec_score, YF_TO_SECTOR, _leader_hold,
-                                tickers=(theme_filter.basket_tickers(_hold_df, _th_etf) if _th_etf else None))
+                                tickers=_tk_th)
         st.markdown(f'<div style="font-size:0.72rem;color:#a89f95;margin:-4px 0 8px 0;">'
                     f'<b style="color:#e3b48e;">THEME</b> · '
-                    f'{_html_mod.escape(theme_filter.summary(_th_sec, _th_ind, _th_lead, _th_role, etfs=_th_etf))}: '
+                    f'{_html_mod.escape(theme_filter.summary(_th_sec, _th_ind, _th_lead, _th_role, etfs=_th_etf, inds44=_i44_lbl))}: '
                     f'<b style="color:#f3ece2;">{len(_v)}</b> of {_n_pre} stocks in this scan. '
                     f'<span style="color:#6e675f;">A theme narrows where to look; it is not a tested edge. '
                     f'Descriptive.</span></div>', unsafe_allow_html=True)
@@ -2212,40 +2306,48 @@ if _scan_df is not None and len(_scan_df) > 0:
                     f'<b style="color:#f3ece2;">{len(_v)}</b> of {_n_pre_ph} stocks in this scan. '
                     f'<span style="color:#6e675f;">Sorts charts; not a tested edge. Descriptive.</span></div>',
                     unsafe_allow_html=True)
-    _hv = pd.to_numeric(_v['heat_score'], errors='coerce') if 'heat_score' in _v.columns else pd.Series(0, index=_v.index)
-    if _scan in ('L_dip', 'S_dip'):
-        _lg = _scan == 'L_dip'
-        _vn = lambda c: (pd.to_numeric(_v[c], errors='coerce') if c in _v.columns    # scans before the new columns
-                         else pd.Series(np.nan, index=_v.index))
-        _p = 'dd' if _lg else 'dr'
-        _v = _v.assign(_spy_ext=st.session_state.get('_spy_ext_atr'))   # 9 Nov 2026: market context for the depth chip
-        if _dwatch:
-            _v = _v.assign(_dd_mode='watch', _k=_vn(f'{_p}_watch_atr')).sort_values('_k', na_position='last')
+    def _sort_scan(_v, _scan):
+        """8.22.0: one scan's order (unchanged rules), so several chosen scans keep theirs block by block."""
+        _hv = pd.to_numeric(_v['heat_score'], errors='coerce') if 'heat_score' in _v.columns else pd.Series(0, index=_v.index)
+        if _scan in ('L_dip', 'S_dip'):
+            _lg = _scan == 'L_dip'
+            _vn = lambda c: (pd.to_numeric(_v[c], errors='coerce') if c in _v.columns    # scans before the new columns
+                             else pd.Series(np.nan, index=_v.index))
+            _p = 'dd' if _lg else 'dr'
+            _v = _v.assign(_spy_ext=st.session_state.get('_spy_ext_atr'))   # 9 Nov 2026: market context for the depth chip
+            if _dwatch:
+                _v = _v.assign(_dd_mode='watch', _k=_vn(f'{_p}_watch_atr')).sort_values('_k', na_position='last')
+            else:
+                _v = _v.assign(_dd_mode='trig', _k=_vn(f'{_p}_days') * 1000 - _vn(f'{_p}_rvol').fillna(0)) \
+                       .sort_values('_k', na_position='last')
+        elif _scan == 'L_bases':
+            _rk = pd.to_numeric(_v['base_state'].map({'Near pivot': 2, 'In base': 1}), errors='coerce').fillna(0)   # 8 Nov: numeric even when the filters leave 0 rows (empty str dtype)
+            _bq = pd.to_numeric(_v['base_q'], errors='coerce').fillna(0) if 'base_q' in _v.columns else 0   # 8 Nov: quality next
+            _bda = (pd.to_numeric(_v['base_dist_atr'], errors='coerce') if 'base_dist_atr' in _v.columns
+                    else pd.to_numeric(_v['base_dist_pct'], errors='coerce') * 30).fillna(-99)    # v4: distance in ATR
+            _v = _v.assign(_k=_rk * 1000 + _bq * 20 + _bda.clip(-19, 0)).sort_values('_k', ascending=False)
+        elif _scan in ('L_bo', 'S_bd'):                     # v4: newest breakout first, then the least extended
+            _dsc = pd.to_numeric(_v['base_days_since_bo' if _scan == 'L_bo' else 'sb_days_since'], errors='coerce').fillna(9)
+            _ext = pd.to_numeric(_v['base_dist_atr' if _scan == 'L_bo' else 'sb_dist_atr'], errors='coerce') \
+                if ('base_dist_atr' if _scan == 'L_bo' else 'sb_dist_atr') in _v.columns else pd.Series(0, index=_v.index)
+            _v = _v.assign(_k=_dsc * 100 + _ext.abs().fillna(9).clip(0, 99)).sort_values('_k', ascending=True)
+        elif _scan == 'S_bases':
+            _rk = pd.to_numeric(_v['sb_state'].map({'Near breakdown': 2, 'In base': 1}), errors='coerce').fillna(0)
+            _v = _v.assign(_k=_rk * 1000 - pd.to_numeric(_v['sb_dist_pct'], errors='coerce').fillna(9) * 100) \
+                   .sort_values('_k', ascending=False)
+        elif _scan in ('L_all', 'L_uni'):                   # v6.4: highest RS rating first (8.22.0: All stocks too)
+            _v = _v.assign(_k=pd.to_numeric(_v['rs_rating'], errors='coerce') if 'rs_rating' in _v.columns else _hv) \
+                   .sort_values('_k', ascending=False, na_position='last')
+        elif _scan in ('S_rally', 'S_cold', 'S_all'):
+            _v = _v.assign(_k=_hv).sort_values('_k', ascending=True, na_position='last')
         else:
-            _v = _v.assign(_dd_mode='trig', _k=_vn(f'{_p}_days') * 1000 - _vn(f'{_p}_rvol').fillna(0)) \
-                   .sort_values('_k', na_position='last')
-    elif _scan == 'L_bases':
-        _rk = pd.to_numeric(_v['base_state'].map({'Near pivot': 2, 'In base': 1}), errors='coerce').fillna(0)   # 8 Nov: numeric even when the filters leave 0 rows (empty str dtype)
-        _bq = pd.to_numeric(_v['base_q'], errors='coerce').fillna(0) if 'base_q' in _v.columns else 0   # 8 Nov: quality next
-        _bda = (pd.to_numeric(_v['base_dist_atr'], errors='coerce') if 'base_dist_atr' in _v.columns
-                else pd.to_numeric(_v['base_dist_pct'], errors='coerce') * 30).fillna(-99)    # v4: distance in ATR
-        _v = _v.assign(_k=_rk * 1000 + _bq * 20 + _bda.clip(-19, 0)).sort_values('_k', ascending=False)
-    elif _scan in ('L_bo', 'S_bd'):                     # v4: newest breakout first, then the least extended
-        _dsc = pd.to_numeric(_v['base_days_since_bo' if _scan == 'L_bo' else 'sb_days_since'], errors='coerce').fillna(9)
-        _ext = pd.to_numeric(_v['base_dist_atr' if _scan == 'L_bo' else 'sb_dist_atr'], errors='coerce') \
-            if ('base_dist_atr' if _scan == 'L_bo' else 'sb_dist_atr') in _v.columns else pd.Series(0, index=_v.index)
-        _v = _v.assign(_k=_dsc * 100 + _ext.abs().fillna(9).clip(0, 99)).sort_values('_k', ascending=True)
-    elif _scan == 'S_bases':
-        _rk = pd.to_numeric(_v['sb_state'].map({'Near breakdown': 2, 'In base': 1}), errors='coerce').fillna(0)
-        _v = _v.assign(_k=_rk * 1000 - pd.to_numeric(_v['sb_dist_pct'], errors='coerce').fillna(9) * 100) \
-               .sort_values('_k', ascending=False)
-    elif _scan == 'L_all':                              # v6.4: highest RS rating first
-        _v = _v.assign(_k=pd.to_numeric(_v['rs_rating'], errors='coerce') if 'rs_rating' in _v.columns else _hv) \
-               .sort_values('_k', ascending=False, na_position='last')
-    elif _scan in ('S_rally', 'S_cold', 'S_all'):
-        _v = _v.assign(_k=_hv).sort_values('_k', ascending=True, na_position='last')
-    else:
-        _v = _v.assign(_k=_hv).sort_values('_k', ascending=False, na_position='last')
+            _v = _v.assign(_k=_hv).sort_values('_k', ascending=False, na_position='last')
+        return _v
+
+    if len(_sel) == 1:
+        _v = _sort_scan(_v, _scan)
+    elif len(_v):
+        _v = pd.concat([_sort_scan(_v[_v['_blk'] == float(_i_s)], _k_s) for _i_s, _k_s in enumerate(_sel)])
 
     if _v.empty:
         st.info('No stocks match the selected filters.')
@@ -2256,11 +2358,11 @@ if _scan_df is not None and len(_scan_df) > 0:
                                                    clickable=True, cols=_cols),
                               list(_shown['ticker'].astype(str)), min(760, 64 + 32 * len(_shown)))
         # 8.13.0 (26 Nov 2026, Fabio): the list as shown (scan + theme filter, table order) as a TradingView watchlist
-        _tv_lbl = _SCANS[_scan][0] + (' · ' + theme_filter.summary(_th_sec, _th_ind, _th_lead, _th_role, etfs=_th_etf)
-                                      if theme_filter.is_active(_th_sec, _th_ind, _th_lead, _th_role, _th_etf) else '')
+        _tv_lbl = _nm_sel + (' · ' + theme_filter.summary(_th_sec, _th_ind, _th_lead, _th_role, etfs=_th_etf, inds44=_i44_lbl)
+                             if theme_filter.is_active(_th_sec, _th_ind, _th_lead, _th_role, _th_etf, _th_i44) else '')
         _tv_txt = tv_export.tv_text(_shown['ticker'], f'{_tv_lbl} {date.today():%d %b}')
         if _tv_txt:
-            st.download_button(f'Export to TradingView · {_SCANS[_scan][0]} ({len(_shown)} names, .txt)', _tv_txt,
+            st.download_button(f'Export to TradingView · {_nm_sel} ({len(_shown)} names, .txt)', _tv_txt,
                                file_name=tv_export.file_name(_tv_lbl, date.today().isoformat()), mime='text/plain',
                                key='scan_tv', help='TradingView: watchlist menu → Import list. The list as shown above, in '
                                                    'the table\'s order, with the theme filter applied; one section named '
@@ -2276,6 +2378,9 @@ if _scan_df is not None and len(_scan_df) > 0:
                 'Above ≤ +5, Far above beyond (Above is a trend state, not a reversal warning: the next month\'s left tail was '
                 'no larger than near the SMA in stocks and ETFs; what changes is the upside, narrower by about 4–5 pp, and the '
                 'stop under the SMA50, which is far away: size down; audit v2, 8 Nov 2026). '
+                'Setups (8.22.0) = the scans of this side the stock is in, with their rules (liquidity: 50-day volume ≥ 500K '
+                'and ADR% ≥ 3; pullbacks, bases and breakouts also need the momentum list): a calm stock can show a pattern '
+                'in the Setup column (e.g. PB 20d) without being in the Pullbacks scan. '
                 'Phase (8.19.0) = At highs: a new 52-week closing high within the last 20 sessions, close ≥ 4% above the '
                 '50-day SMA, 50-day above the 200-day; 60-day lows: a new 60-session closing low within the last 20 '
                 'sessions, close ≥ 5% below the 50-day. These two conditions matched chart reads on blind charts (9 of 9 '

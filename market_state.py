@@ -224,15 +224,17 @@ LIST_CSS = (
     '<style>'
     '.ld .mck{display:none;}'
     '.ld tr.mrow{display:none;}'
-    '.ld tbody.lw:has(.mck:checked)>tr.mrow{display:table-row;}'
+    '.ld tbody.lw:has(.mck:not(.ick):checked)>tr.mrow{display:table-row;}'
+    '.ld .ilink{cursor:pointer;border-bottom:1px dotted #6e675f;}'                 # 8.22.0: name opens the scanner
+    '.ld .ilink:hover b,.ld .ick:checked+.ilink b{color:#e3b48e;}'
     '.ld tr.mrow>td{background:#0a0a0a;padding:8px 10px 10px 30px;white-space:normal;text-align:left;'
     'border-bottom:1px solid #2a2724;}'
     '.ld .mbtn{display:inline-block;cursor:pointer;border:1px solid #649995;border-radius:4px;padding:1px 8px;'
     'color:#85cac5;font-weight:700;font-family:"IBM Plex Mono",monospace;font-size:0.76rem;line-height:1.5;}'
     '.ld .mbtn:hover{background:rgba(133,202,197,0.14);}'
     '.ld .mbtn .of{color:#6e675f;font-weight:400;margin-left:1px;}'
-    '.ld tbody.lw:has(.mck:checked) .mbtn{background:#85cac5;color:#0a0a0a;border-color:#85cac5;}'
-    '.ld tbody.lw:has(.mck:checked) .mbtn .of{color:#2a2724;}'
+    '.ld tbody.lw:has(.mck:not(.ick):checked) .mbtn{background:#85cac5;color:#0a0a0a;border-color:#85cac5;}'
+    '.ld tbody.lw:has(.mck:not(.ick):checked) .mbtn .of{color:#2a2724;}'
     '.ld .m0{color:#6e675f;font-family:"IBM Plex Mono",monospace;font-size:0.76rem;}'
     '.ld .mhd{font-size:0.70rem;color:#a89f95;margin:0 0 6px 0;white-space:normal;}'
     '.ld .mgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(215px,1fr));gap:4px 6px;}'
@@ -353,7 +355,8 @@ def leaders_html(short: pd.DataFrame, light: dict, hold_df: pd.DataFrame = None,
             why += ' · 1M ↑ ' + ev('Watch')
         new = ' <span class="ev" style="color:#85cac5;border-color:#85cac5;background:rgba(133,202,197,0.18);">NEW</span>' if bool(r.get('New', False)) else ''
         h += '<tbody class="lw"><tr>'
-        h += f'<td class="l"><b>{_e(r["Industry"])}</b>{new}</td>'
+        import sector_view as _sv                          # 8.22.0: local import (as below), before the name link
+        h += f'<td class="l">{_sv.name_cell("ldi-" + str(r["ETF"]), "I|" + str(r["ETF"]), r["Industry"])}{new}</td>'   # 8.22.0
         h += f'<td class="l" style="color:#a89f95;">{_e(r["ETF"])}</td>'
         h += f'<td class="l" style="color:#a89f95;">{etf_names.html(r["Sector"])}</td>'
         h += f'<td class="l" style="color:{lc};font-weight:700;">{"+" if sc > 0 else ""}{sc:.1f} {_e(r["Label"])}{pend_txt}</td>'
@@ -600,7 +603,8 @@ def avoid_html(lag: pd.DataFrame, hold_df: pd.DataFrame = None, crash: bool = Fa
         v1 = r.get('RS 1M')
         c1 = DIM if _nan(v1) else (TEAL if float(v1) > 0 else ORANGE if float(v1) < 0 else DIM)
         h += '<tbody class="lw"><tr>'
-        h += f'<td class="l"><b>{_e(r["Industry"])}</b></td>'
+        import sector_view as _sv                          # 8.22.0: local import (as below), before the name link
+        h += f'<td class="l">{_sv.name_cell("lgi-" + str(r["ETF"]), "I|" + str(r["ETF"]), r["Industry"])}</td>'   # 8.22.0
         h += f'<td class="l" style="color:#a89f95;">{_e(r["ETF"])}</td>'
         h += f'<td class="l" style="color:#a89f95;">{etf_names.html(r["Sector"])}</td>'
         h += f'<td class="l" style="color:{lc};font-weight:700;">{sc:+.1f} {_e(r["Label"])}</td>'

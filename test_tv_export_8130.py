@@ -56,8 +56,10 @@ def test_chart_price_line_and_strip_8131():
     lines = [s_ for s_ in fig.layout.shapes if s_.type == 'line' and s_.xref == 'paper']
     assert any(abs(s_.y0 - cl[-1]) < 1e-9 for s_ in lines)
     assert any(a.text == f'{cl[-1]:,.2f}' for a in fig.layout.annotations)
-    strip = [s_ for s_ in fig.layout.shapes if s_.type == 'rect' and s_.x0 == ' ']
-    assert len(strip) >= 5
+    # 8.22.0: the ATR strip is replaced by short level lines with a tag each (+5 +3 +2 -1 -2 -3 -5 ATR)
+    tags = [t for t in fig.data if getattr(t, 'mode', None) == 'text' and t.text is not None
+            and any('ATR' in str(s) for s in t.text)]
+    assert len(tags) == 1 and sum('ATR' in str(s) for s in tags[0].text) == 7
     assert not any(getattr(t, 'fill', None) == 'tonexty' for t in fig.data)        # no full-width shading any more
     assert fig.layout.xaxis.showspikes is False and 'p2l' in cv.CHART_JS and 'border-left:1px' in cv.CHART_JS
 
