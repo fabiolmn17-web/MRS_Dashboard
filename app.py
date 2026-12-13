@@ -48,6 +48,7 @@ import watchlist
 import etf_names               # 8.16.2 (28 Nov 2026): ETF ticker next to every sector / industry name
 import theme_filter            # 8.12.0 (25 Nov 2026): scanner theme filter (sectors, industry groups)
 import industry_universe       # 8.22.0 (13 Dec 2026): the 44 list industries on the whole universe
+import scan_help               # 8.22.1 (13 Dec 2026): the "?" popups of the scanner's buttons and filters
 import tv_export               # 8.13.0 (26 Nov 2026): TradingView watchlist export (scanner list, watchlist)
 import internals_view          # 8.20.0 (9 Dec 2026): Market internals section (like-for-like breadth pairs)
 
@@ -1547,7 +1548,7 @@ def _scan_extmom(ticker):
 
 
 def _scan_table_and_chart_body(table_html, tickers, height):
-    show = st.toggle('Chart panel (click a row)', value=True, key='ms_chart')
+    show = st.toggle('Chart panel (click a row)', value=True, key='ms_chart', help=scan_help.CHART_PANEL)
     if not show:
         _scan_table(html=table_html, height=height, selected=st.session_state.get('scan_pick'),
                     key='scan_table_click', default=None)
@@ -2088,11 +2089,11 @@ if _scan_df is not None and len(_scan_df) > 0:
         with _c1:
             st.markdown(state_view.scan_strip_html(_v8), unsafe_allow_html=True)   # v8.1.0: how each scan did here
             st.pills('Long  ·  one or more (a stock shows if it is in any)', _LONG_K, format_func=_fmt_scan,
-                     selection_mode='multi', key='ms_pick_long', on_change=_pick, args=('long',))
+                     selection_mode='multi', key='ms_pick_long', help=scan_help.LONG_SCANS, on_change=_pick, args=('long',))
         with _c2:
             with st.expander('Short scans · tested (SB1): avoid in the dip window', expanded=(_cur in _SHORT_K) or _show_all):   # v8.1.0 label; not locked
                 st.pills('Short  ·  one or more', _SHORT_K, format_func=_fmt_scan, selection_mode='multi',
-                         key='ms_pick_short', on_change=_pick, args=('short',))
+                         key='ms_pick_short', help=scan_help.SHORT_SCANS, on_change=_pick, args=('short',))
     else:                                               # older Streamlit: one scan at a time
         with _c1:
             _one = st.radio('Scan', _LONG_K + _SHORT_K, format_func=lambda k: (
@@ -2106,11 +2107,10 @@ if _scan_df is not None and len(_scan_df) > 0:
                 'Squeeze started today', 'Squeeze fired today'] if _has_sqz else ['Any', 'In a squeeze (any level)']
     with _c3:
         _sq_f = st.selectbox('Squeeze', _SQ_OPTS, index=0, key='ms_sqz',
-                             help='Squeeze, daily: Bollinger 2.0 inside Keltner 2.0 / 1.5 / 1.0 = Low / Mid / High '
-                                  'compression (black / red / orange dots). Fired = out of the squeeze today after a squeeze yesterday.')
+                             help=scan_help.SQUEEZE)
     with _c5:
         st.markdown('<div style="height:1.75rem;"></div>', unsafe_allow_html=True)
-        _no_earn = st.checkbox('Hide earnings ≤ 7 days', value=False, key='ms_earn')
+        _no_earn = st.checkbox('Hide earnings ≤ 7 days', value=False, key='ms_earn', help=scan_help.EARNINGS)
     # 8.12.0 (25 Nov 2026, Fabio): theme filter, any scan. Sectors and industry groups (several at once), leading
     #    sectors, industry role. Brings back the filters removed on 7 Nov (1bbada3). The counts are this scan's stocks.
     _mask = {'L_all': _m_long, 'S_all': _m_short, 'L_bases': _q_lb, 'L_pb': _q_lp, 'S_bases': _q_sb, 'S_rally': _q_sr,
@@ -2142,17 +2142,14 @@ if _scan_df is not None and len(_scan_df) > 0:
     with _t0:
         _th_sec = st.multiselect('Sector', theme_filter.sector_options(_sd, YF_TO_SECTOR), key='ms_th_sec',
                                  format_func=lambda s: f'{etf_names.plain(s)}  ·  {_th_sec_n.get(s, 0)}', placeholder='All sectors',
-                                 help='One or more sectors. The number is how many stocks of this scan sit in each.')
+                                 help=scan_help.SECTOR)
     with _t1:
         _th_ind = st.multiselect('Industry group',
                                  theme_filter.industry_options(_sd, YF_TO_SECTOR, _th_sec,
                                                                st.session_state.get('ms_th_ind') or []),
                                  key='ms_th_ind', format_func=lambda g: f'{g}  ·  {_th_ind_n.get(g, 0)}',
                                  placeholder='All industry groups (type to search)',
-                                 help='NASDAQ industry group of the scanned stocks (groups under 5 names merged). '
-                                      'With sectors chosen, only their groups are listed. Several groups = one theme '
-                                      '(e.g. Semiconductors + Computer Software). The number is how many stocks of '
-                                      'this scan sit in each.')
+                                 help=scan_help.INDUSTRY_GROUP)
     # 8.22.0 (Fabio): the 44 industries of the Leading / Laggards lists on the whole universe (industry_universe.py): the
     #    ETF's top-10 holdings plus scanned stocks whose own industry maps to it. Number = stocks of this scan in each.
     _i44_df = _ind_df if _ind_df is not None and {'ETF', 'Industry'} <= set(_ind_df.columns) else None
@@ -2171,69 +2168,45 @@ if _scan_df is not None and len(_scan_df) > 0:
                                  format_func=lambda e: _i44_nm(e) + (f'  ·  {_i44_sc[e]:+.1f}' if pd.notna(_i44_sc.get(e))
                                                                      else '') + f'  ·  {_i44_n.get(e, 0)}',
                                  placeholder='All industries',
-                                 help='The 44 industries of the Leading / Laggards lists (industry ETFs), on every scanned '
-                                      'stock: the ETF\'s top-10 holdings plus stocks whose own industry matches (a map of '
-                                      'the stock-level industry names; thematic ETFs such as Cybersecurity or Uranium use '
-                                      'their top 10 only). Label score, then how many stocks of this scan sit in each. '
-                                      'With All stocks: every name of the industry. Clicking an industry name in the '
-                                      'Leading / Laggards lists sets this. Descriptive.')
+                                 help=scan_help.INDUSTRY_LISTS)
     with _c3:                                           # 8.22.0: moved here from the filter row
         _th_etf = st.multiselect('ETF basket (top 10)', _th_etf_opts, key='ms_th_etf',
                                  format_func=lambda e: f'{_th_etf_nm.get(e, e)} ({e})  ·  {_th_etf_n.get(e, 0)}',
-                                 placeholder='All', help="The top 10 holdings of an industry ETF (nightly holdings file). "
-                                 'The number is how many stocks of this scan are among them.')
+                                 placeholder='All', help=scan_help.ETF_BASKET)
     with _t2:
         st.markdown('<div style="height:1.75rem;"></div>', unsafe_allow_html=True)
         _th_lead = st.checkbox('Leading sectors', value=False, key='ms_th_lead',
-                               help='Sector RS score +1 or higher (held label).')
+                               help=scan_help.LEADING_SECTORS)
     with _t3:
         _th_role = st.selectbox('Industry role', theme_filter.ROLE_OPTS, index=0, key='ms_th_role',
-                                help='Leader: top 20% of its group by RS rating (at least the top 3), held RS score '
-                                     '≥ +1.0, above the 200-day and within 25% of the 52-week high. Leading industry: '
-                                     'the group without the stock is held +1.5 with RS 1M not negative, or +0.5 with 3M '
-                                     'stronger than 6M (same rule as the Leaders-to-buy list). Descriptive, untested. '
-                                     'Older scans without industry groups: top-10 holding of a leader industry ETF.')
+                                help=scan_help.ROLE)
     with _t5:                                           # 8.19.0: Phase filter, any scan
         _ph_f = st.selectbox('Phase', scan_view.PHASE_OPTS, index=0, key='ms_phase', disabled=not _has_phase,
                              format_func=lambda o: o if o == 'Any' else f'{o}  ·  {_ph_n.get(o, 0)}',
-                             help='At highs / 60-day lows as in the Phase column (hover a chip for its conditions); '
-                                  'Neither = no chip. The number is how many stocks of this scan have that phase. '
-                                  'Descriptive: the conditions matched chart reads on blind charts; they sort charts, '
-                                  'not a tested edge.' + ('' if _has_phase else ' Arrives with the next nightly scan.'))
+                             help=scan_help.PHASE + ('' if _has_phase else ' Arrives with the next nightly scan.'))
     if set(_sel) & {'L_bases', 'S_bases', 'L_bo', 'S_bd'}:   # bases v3 (8 Nov 2026): base quality filters; 8.22.0: any chosen
         _b0, _b1, _b2, _b3 = st.columns([1.2, 1.0, 1.3, 1.5])
         with _b0:
             st.selectbox('Pattern', ['All patterns'] + (_BO_TYPES if set(_sel) & {'L_bo', 'S_bd'} else _BASES), index=0,
                          key='ms_bpat',
-                         help='One base per stock, in this order: cup with handle, double bottom, VCP, high tight flag, '
-                              'ascending base, flat base / tight area (base-on-base when it sits on the prior base, cup '
-                              'with handle when it is the handle of an earlier cup), cup still forming (no handle yet), IPO base.')
+                         help=scan_help.PATTERN)
         if set(_sel) & {'L_bases', 'L_bo'}:
             with _c3:
                 st.markdown('<div style="height:1.75rem;"></div>', unsafe_allow_html=True)
                 st.checkbox('Hide faulty bases', value=False, key='ms_bnofault',
-                            help='Faults: wedging handle, V / straight up from the low, wide and loose, left side > 13 '
-                                 'weeks, 3rd+ stage, light-volume breakout, distribution, deeper than 2.5× the market. '
-                                 'Descriptive, untested.')
+                            help=scan_help.FAULTS)
             with _c3:
                 st.checkbox('Base formed in a market correction', value=False, key='ms_bcorr',
-                            help='SPY fell 8% or more (from its high inside the window) while the base formed. Most sound '
-                                 'bases in the model book formed during market corrections.')
+                            help=scan_help.CORRECTION)
     if set(_sel) & {'L_dip', 'S_dip'}:                # 7 Nov 2026 (c): settings of the Deep dip / rip scans; 8.22.0: any chosen
         _d0, _d1, _d3 = st.columns([1.2, 1.0, 2.2])
         if 'L_dip' in _sel:
             with _c3:
                 st.selectbox('Depth of the sell-off', _DIP_DEPTH, index=0, key='ms_dipdepth',
-                             help='How far the close is below its own 50-day SMA, in ATR(14) (the downside of the '
-                                  'extension). In the 13 Deep dip ETFs (2005-26), below −3 ATR the next 20 sessions '
-                                  'gained more than 5% in 34% of cases against 24% at the same VIX level (+10 pp, both '
-                                  'halves; Provisional), mostly when SPY was stretched too. −1 to −2 ATR added nothing '
-                                  'beyond the VIX. The end-of-month downside was not larger. Not tested on single stocks.')
+                             help=scan_help.DEPTH)
         with _d0:
             st.selectbox('Show', _DIP_SHOW, index=0, key='ms_dipshow',
-                         help='Triggers = entries that fired today or yesterday and are still live (later entries had no '
-                              'edge in the study). Watch = names '
-                              'approaching the 200 / 250 from the trend side, to prepare for the next sessions.')
+                         help=scan_help.DIP_SHOW)
         if not _has_dip:
             with _d3:
                 st.markdown('<div style="height:1.9rem;"></div><span style="font-size:0.75rem;color:#e3b48e;">'
