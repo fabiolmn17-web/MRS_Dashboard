@@ -13,7 +13,7 @@ SRC = open(os.path.join(HERE, 'app.py'), encoding='utf-8').read()
 TREE = ast.parse(SRC)
 KEYS = ['ms_pick_long', 'ms_pick_short', 'ms_earn', 'ms_sqz', 'ms_th_sec', 'ms_th_ind', 'ms_th_i44', 'ms_th_etf',
         'ms_th_lead', 'ms_th_role', 'ms_phase', 'ms_bpat', 'ms_bnofault', 'ms_bcorr', 'ms_dipshow', 'ms_dipdepth',
-        'ms_chart', 'ms_lookup']
+        'ms_chart', 'ms_lookup', 'ms_wtl']                                  # 8.23.0: + the Where-to-look list
 
 
 def _assigned_list(name):
@@ -55,11 +55,14 @@ def test_popups_name_every_option():
         assert f'**{o}**' in scan_help.LONG_SCANS, o
     for o in ('All', 'Bases', 'Breakdowns', 'Rallies'):
         assert f'**{o}**' in scan_help.SHORT_SCANS, o
+    import where_to_look                                                 # 8.23.0: every list of the section
+    for o in where_to_look.TITLES.values():
+        assert o in scan_help.WTL_LIST, o
 
 
 def test_popups_are_plain_strings_with_evidence():
     texts = {k: v for k, v in vars(scan_help).items() if k.isupper()}
-    assert len(texts) == 17 and all(isinstance(v, str) and 40 < len(v) < 2000 for v in texts.values())
+    assert len(texts) == 18 and all(isinstance(v, str) and 40 < len(v) < 2000 for v in texts.values())   # 8.23.0: + WTL_LIST
     for k in ('SQUEEZE', 'SECTOR', 'INDUSTRY_GROUP', 'INDUSTRY_LISTS', 'LEADING_SECTORS', 'ROLE', 'PHASE', 'PATTERN',
-              'FAULTS', 'CORRECTION', 'DEPTH'):
+              'FAULTS', 'CORRECTION', 'DEPTH', 'WTL_LIST'):
         assert any(t in texts[k] for t in ('Descriptive', 'Tested', 'Provisional')), k
