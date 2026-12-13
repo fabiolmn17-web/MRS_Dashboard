@@ -127,3 +127,19 @@ DEPTH = (
 
 CHART_PANEL = ('On: the table with a chart beside it; click a row, use ◀ / ▶ above the chart or the ← / → keys to step '
                'through the list in the table\'s order. Off: the table at full width.')
+
+# 8.23.0 (13 Dec 2026): Where to look today (where_to_look.py)
+WTL_LIST = (
+    'One list from Where to look today (top of the scanner), on top of any scan: the scanner shows only its names, in '
+    'the list\'s order. "open →" in the section sets All stocks + that list; chosen here, it also works with a setup '
+    'scan (names in both). All lists are liquid names (50-day volume ≥ 500K, ADR% ≥ 3) from the nightly scan.\n\n'
+    '- **Beaten-down pocket**: bottom 40% of the scanned universe by 6-month RS; names with a Deep dip trigger, watch '
+    'or setup first. Tested in the DIP ZONE only (RS1-b′); outside it there is no RS edge either way.\n'
+    '- **Leaders in leading industries with a setup**: leader of a leading NASDAQ industry group with a live Deep dip, '
+    'pullback, base or breakout; by confluence (5 checks), then RS rating.\n'
+    '- **Holding up**: a new 52-week closing high in the last 5 sessions (Phase At highs).\n'
+    '- **Volume**: relative volume 3× or more today.\n'
+    '- **Fastest**: top 2% by RS 1M.\n'
+    '- **Breaking in leaders**: 60-day lows inside leading list industries (Structural leader / Outperforming).\n'
+    '- **New Deep dip triggers, Breakouts today, New 52-week highs, New 60-day lows**: what changed in the last scan.\n\n'
+    'Descriptive except the pocket line in the DIP ZONE. Every list is logged nightly to be tested later.')

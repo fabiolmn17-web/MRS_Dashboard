@@ -49,6 +49,7 @@ import etf_names               # 8.16.2 (28 Nov 2026): ETF ticker next to every 
 import theme_filter            # 8.12.0 (25 Nov 2026): scanner theme filter (sectors, industry groups)
 import industry_universe       # 8.22.0 (13 Dec 2026): the 44 list industries on the whole universe
 import scan_help               # 8.22.1 (13 Dec 2026): the "?" popups of the scanner's buttons and filters
+import where_to_look           # 8.23.0 (13 Dec 2026): Where to look today (top of the scanner) and its nightly log
 import tv_export               # 8.13.0 (26 Nov 2026): TradingView watchlist export (scanner list, watchlist)
 import internals_view          # 8.20.0 (9 Dec 2026): Market internals section (like-for-like breadth pairs)
 
@@ -994,7 +995,19 @@ def _sv_apply(ev):
     if '|' not in k:
         return
     kind, val = k.split('|', 1)
+    if on and kind == 'W':
+        # 8.23.0: 'W|<list>' (Where to look today) -> All stocks + that list; theme parts and the Phase filter cleared
+        st.session_state['ms_scan'], st.session_state['ms_sel'] = 'L_uni', ['L_uni']
+        for _kk in ('ms_th_sec', 'ms_th_ind', 'ms_th_etf', 'ms_th_i44'):
+            st.session_state[_kk] = []
+        st.session_state['ms_th_lead'] = False
+        st.session_state['ms_th_role'] = theme_filter.ROLE_OPTS[0]
+        st.session_state['ms_phase'] = scan_view.PHASE_OPTS[0]
+        st.session_state['ms_wtl'] = val
+        st.session_state['_sv_active'] = k
+        return
     if on:
+        st.session_state['ms_wtl'] = where_to_look.NONE          # 8.23.0: a sector / industry list replaces the list
         # 8.18.0: 'D|<ETF>' (laggards list) -> the Deep dip scan for that basket: triggers, or the watch list without one
         # 8.22.0: 'I|<ETF>' (an industry name in the Leading / Laggards lists) -> All stocks + that industry
         _k0 = 'L_dip' if kind == 'D' else ('L_uni' if kind == 'I' else 'L_all')
@@ -1016,6 +1029,8 @@ def _sv_apply(ev):
             st.session_state['ms_th_etf'] = []
         if kind == 'I' and st.session_state.get('ms_th_i44') == [val]:
             st.session_state['ms_th_i44'] = []
+        if kind == 'W' and st.session_state.get('ms_wtl') == val:
+            st.session_state['ms_wtl'] = where_to_look.NONE
         st.session_state['_sv_active'] = None
 
 
@@ -1869,6 +1884,26 @@ if _scan_df is not None and len(_scan_df) > 0:
                    'universe download did not work in the nightly run, so the lists are shorter than usual. Check the '
                    'nightly scanner workflow on GitHub (Actions tab).')
 
+    # 8.23.0 (13 Dec 2026, Fabio): Where to look today. Top-down: SPY state, sectors, industries, then names (the state's
+    #    list first) and single-name outliers; each list opens below (All stocks + that list). Same code as the nightly
+    #    log (StockScanner/run_shortlist.py -> shortlist_log.csv), so the page shows what is logged.
+    _wtl_ls = {}
+    try:
+        _wtl_ls = where_to_look.lists(_scan_df, _ind_df, _hold_df)
+        _wtl_st = {}
+        if _v8:
+            _wtl_rl = exposure_guide.risk_label(_v8.get('code'), _v8.get('f200'))
+            _wtl_c, _wtl_e = where_to_look.spy_close_e(_eg_src) if _eg_src is not None else (None, None)
+            _wtl_st = dict(code=_v8.get('code'), f200=_v8.get('f200'), vb=_v8.get('vb'),
+                           stance=exposure_guide.stance(_v8.get('code'), _v8.get('f200')),
+                           risk=_wtl_rl['label'] if _wtl_rl else None, risk_col=_wtl_rl['col'] if _wtl_rl else None,
+                           close=_wtl_c, e=_wtl_e)
+        _list_tbl(where_to_look.section_html(_wtl_ls, _ind_df, _wtl_st, _scan_date), key='wtl_tbl', rows=13)
+    except Exception as _wtl_err:
+        print(f'[where to look] {_wtl_err}')
+        _health('Where to look', _wtl_err)
+        st.caption('Where to look today could not be built this time; the scanner below works as usual.')
+
     _scan_lookup(_sd, _sec_label, _sec_score, _leader_hold)
 
     # ── 7 Nov 2026: SCANNER v3. Six fixed scans inside the momentum framework, mirrored for shorts:
@@ -2169,6 +2204,12 @@ if _scan_df is not None and len(_scan_df) > 0:
                                                                      else '') + f'  ·  {_i44_n.get(e, 0)}',
                                  placeholder='All industries',
                                  help=scan_help.INDUSTRY_LISTS)
+    _wtl_opts = where_to_look.options(_wtl_ls)
+    if st.session_state.get('ms_wtl') not in _wtl_opts:
+        st.session_state['ms_wtl'] = where_to_look.NONE
+    with _c3:                                           # 8.23.0: a Where-to-look list on any scan
+        _wtl_f = st.selectbox('Where-to-look list', _wtl_opts, index=0, key='ms_wtl',
+                              format_func=lambda k: where_to_look.option_label(_wtl_ls, k), help=scan_help.WTL_LIST)
     with _c3:                                           # 8.22.0: moved here from the filter row
         _th_etf = st.multiselect('ETF basket (top 10)', _th_etf_opts, key='ms_th_etf',
                                  format_func=lambda e: f'{_th_etf_nm.get(e, e)} ({e})  ·  {_th_etf_n.get(e, 0)}',
@@ -2271,6 +2312,17 @@ if _scan_df is not None and len(_scan_df) > 0:
                     f'<b style="color:#f3ece2;">{len(_v)}</b> of {_n_pre} stocks in this scan. '
                     f'<span style="color:#6e675f;">A theme narrows where to look; it is not a tested edge. '
                     f'Descriptive.</span></div>', unsafe_allow_html=True)
+    _wtl_rank = where_to_look.rank_map(_wtl_ls, _wtl_f) if _wtl_f != where_to_look.NONE else {}
+    if _wtl_f != where_to_look.NONE:                   # 8.23.0: Where-to-look list (after the theme filter)
+        _n_pre_w = len(_v)
+        _v = _v[_v['ticker'].astype(str).str.strip().isin(_wtl_rank)]
+        _wtl_hid = len(_wtl_rank) - len(_v)
+        st.markdown(f'<div style="font-size:0.72rem;color:#a89f95;margin:-4px 0 8px 0;">'
+                    f'<b style="color:#e3b48e;">WHERE TO LOOK</b> · {_html_mod.escape(where_to_look.TITLES.get(_wtl_f, _wtl_f))}: '
+                    f'<b style="color:#f3ece2;">{len(_v)}</b> of {_n_pre_w} stocks in this scan, in the list\'s order'
+                    + (f' ({_wtl_hid} of the list\'s {len(_wtl_rank)} not in this scan or hidden by a filter)' if _wtl_hid > 0 else '')
+                    + '. <span style="color:#6e675f;">Where to look, not a signal. Descriptive (the pocket line in the DIP '
+                    'ZONE: Tested).</span></div>', unsafe_allow_html=True)
     if _has_phase and _ph_f != 'Any':                  # 8.19.0: Phase filter (after the theme filter)
         _n_pre_ph = len(_v)
         _v = _v[scan_view.phase_mask(_v, _ph_f)]
@@ -2321,6 +2373,8 @@ if _scan_df is not None and len(_scan_df) > 0:
         _v = _sort_scan(_v, _scan)
     elif len(_v):
         _v = pd.concat([_sort_scan(_v[_v['_blk'] == float(_i_s)], _k_s) for _i_s, _k_s in enumerate(_sel)])
+    if _wtl_rank and len(_v):                           # 8.23.0: a Where-to-look list keeps its own order
+        _v = _v.assign(_wr=_v['ticker'].astype(str).str.strip().map(_wtl_rank)).sort_values('_wr', kind='stable')
 
     if _v.empty:
         st.info('No stocks match the selected filters.')
@@ -2333,6 +2387,8 @@ if _scan_df is not None and len(_scan_df) > 0:
         # 8.13.0 (26 Nov 2026, Fabio): the list as shown (scan + theme filter, table order) as a TradingView watchlist
         _tv_lbl = _nm_sel + (' · ' + theme_filter.summary(_th_sec, _th_ind, _th_lead, _th_role, etfs=_th_etf, inds44=_i44_lbl)
                              if theme_filter.is_active(_th_sec, _th_ind, _th_lead, _th_role, _th_etf, _th_i44) else '')
+        if _wtl_f != where_to_look.NONE:               # 8.23.0
+            _tv_lbl += ' · ' + where_to_look.TITLES.get(_wtl_f, _wtl_f)
         _tv_txt = tv_export.tv_text(_shown['ticker'], f'{_tv_lbl} {date.today():%d %b}')
         if _tv_txt:
             st.download_button(f'Export to TradingView · {_nm_sel} ({len(_shown)} names, .txt)', _tv_txt,
