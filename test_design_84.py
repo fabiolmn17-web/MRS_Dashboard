@@ -114,7 +114,7 @@ def test_vol_view():
     assert now['date'] == '2026-11-13' and prev['date'] == '2026-11-12'
     assert [l for e, l in vol_view.picks(now)][:1] == ['next']
     lines = vol_view.read_lines(now, prev, 19.3)
-    assert len(lines) == 4 and 'Read with the card' in lines[-1]
+    assert len(lines) == 5 and 'Read with the card' in lines[-1]          # 8.24.0: + the coming-sessions line
     assert 'Yahoo backup' in vol_view.kicker_html(now, prev)
     fig = vol_view.figure(now, prev)
     assert len(fig.data) >= 4

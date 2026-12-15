@@ -8,6 +8,9 @@ panel reads the same as Gamma Live. Two producers write the same snapshot format
   Yahoo       (backup)   update_data.py builds it nightly from the yfinance chain -> vol_yahoo.json
 The dashboard (vol_view.py) uses Gamma Live when it has the session, else Yahoo, and says which.
 Snapshot = {date, src, spot, at, term: [...], smiles: {expiry: [[strike, iv], ...]}, event: {...}}. Descriptive.
+8.24.0 (15 Dec 2026): the term-structure read is per trading session and the event hump comes from the ATM straddles
+(session_cols, session_event). Calendar-annualised IVs swing with the weekday (a Friday expiry spans the weekend), and
+one-session differences of interpolated IVs turned small IV errors into false humps (14 Dec 2026: "21 Dec event").
 """
 import json
 import math
@@ -19,6 +22,7 @@ import pandas as pd
 
 RATE = 0.043
 HUMP_X, HUMP_DTE = 1.3, 10
+SQ2PI = math.sqrt(2.0 / math.pi)          # 8.24.0: an ATM straddle is ~0.80 x one standard deviation of the move
 SMILE_DTE, SMILE_BAND, TERM_DTE = 35, 0.07, 60
 KEEP_DAYS = 15
 BASE = Path(__file__).parent
@@ -100,6 +104,74 @@ def term(w: pd.DataFrame, spot: float, day: str) -> pd.DataFrame:
     return tm
 
 
+def session_cols(tm: pd.DataFrame, spot: float) -> pd.DataFrame:
+    """8.24.0: per-trading-session readings, from the ATM straddles (the traded price, as the move band).
+      strad_var  total variance to the expiry implied by its straddle: (straddle / spot / 0.80) squared. Where a straddle
+                 is missing, the ATM IV's total variance (atm_iv squared x t) stands in (basis 'iv').
+      ps_vol     that variance per trading session to the expiry, annualised x252: VIX units, comparable across weekdays.
+      fwd_ps     the variance between the previous expiry and this one, per session, annualised: what the market charges
+                 for the session(s) in between (span = sessions covered). The first expiry: its own ps_vol.
+                 NaN when the variance does not grow (quote noise) or the step is under 0.05 sessions."""
+    t = tm.copy() if tm is not None else pd.DataFrame()
+    if not len(t) or 'td' not in t:
+        return t
+    for c in ('straddle', 'td', 'atm_iv', 't'):
+        t[c] = pd.to_numeric(t[c], errors='coerce') if c in t else np.nan
+    t = t.sort_values('td', kind='stable').reset_index(drop=True)
+    S = float(spot)
+    sv_s = (t['straddle'] / S / SQ2PI) ** 2
+    sv_i = t['atm_iv'] ** 2 * t['t']
+    t['basis'] = np.where(sv_s.notna() & (sv_s > 0), 'straddle', np.where(sv_i.notna() & (sv_i > 0), 'iv', ''))
+    t['strad_var'] = np.where(t['basis'] == 'straddle', sv_s, np.where(t['basis'] == 'iv', sv_i, np.nan))
+    t['ps_vol'] = np.sqrt(t['strad_var'] / t['td'] * 252)
+    fw, sp, prev = [np.nan] * len(t), [np.nan] * len(t), None
+    for i in range(len(t)):
+        v, d = t['strad_var'].iloc[i], t['td'].iloc[i]
+        if not (fin(v) and fin(d) and d > 0):
+            continue
+        if prev is None:
+            fw[i], sp[i] = float(t['ps_vol'].iloc[i]), float(d)
+        else:
+            dv, dd = v - prev[0], d - prev[1]
+            if dd > 0.05 and dv > 0:
+                fw[i], sp[i] = math.sqrt(dv / dd * 252), float(dd)
+        prev = (v, d)
+    t['fwd_ps'], t['span'] = fw, sp
+    return t
+
+
+def session_event(tm: pd.DataFrame, spot: float, n_strip: int = 5) -> dict:
+    """8.24.0: the term-structure read per trading session.
+      next_ps / base_ps  vol per session of the next expiry and of the expiry nearest 30 calendar days; slope_ps the
+                         difference in vol points (> 1 inverted, > -1 flat, else upward, as before).
+      hump               an expiry within HUMP_DTE calendar days whose forward per session is >= HUMP_X x the median
+                         forward of the 7-day-plus expiries (the 8.4.0 rule, now on straddles).
+      strip              the first n_strip forwards: (expiry, sessions covered, vol per session)."""
+    out = dict(next_ps=None, base_ps=None, base_exp=None, slope_ps=None, hump=None, ref=None, strip=[])
+    t = session_cols(tm, spot)
+    if not len(t) or 'fwd_ps' not in t:
+        return out
+    ok = t[t['ps_vol'].notna() & (pd.to_numeric(t['dte'], errors='coerce') >= 1)].reset_index(drop=True)
+    if not len(ok):
+        return out
+    out['next_ps'] = float(ok['ps_vol'].iloc[0])
+    b = ok.iloc[(ok['dte'] - 30).abs().argsort()[:1]].iloc[0]
+    out['base_ps'], out['base_exp'] = float(b['ps_vol']), str(b['expiry'])
+    out['slope_ps'] = (out['next_ps'] - out['base_ps']) * 100
+    out['strip'] = [dict(expiry=str(r['expiry']), span=float(r['span']), fwd=float(r['fwd_ps']))
+                    for _, r in ok.head(n_strip).iterrows() if fin(r['fwd_ps'])]
+    if len(ok) >= 3:
+        ref = ok.loc[ok['dte'] >= 7, 'fwd_ps'].median()
+        if fin(ref) and ref > 0:
+            out['ref'] = float(ref)
+            cand = ok[(ok['dte'] <= HUMP_DTE) & (ok['dte'] >= 1) & (ok['fwd_ps'] >= HUMP_X * ref)]
+            if len(cand):
+                h = cand.loc[cand['fwd_ps'].idxmax()]
+                out['hump'] = dict(expiry=str(h['expiry']), dte=int(h['dte']), span=float(h['span']),
+                                   fwd_iv=float(h['fwd_ps']), ref_fwd=float(ref), basis='straddle')
+    return out
+
+
 def event(tm: pd.DataFrame, spot: float) -> dict:
     out = dict(hump=None, base_iv=None, base_exp=None, next=None)
     ok = tm[tm['atm_iv'].notna() & tm['t'].notna()]
@@ -107,12 +179,7 @@ def event(tm: pd.DataFrame, spot: float) -> dict:
         return out
     base = ok.iloc[(ok['dte'] - 30).abs().argsort()[:1]].iloc[0]
     out['base_iv'], out['base_exp'] = float(base['atm_iv']), str(base['expiry'])
-    ref = ok.loc[ok['dte'] >= 7, 'fwd_iv'].median()
-    if fin(ref) and ref > 0:
-        cand = ok[(ok['dte'] <= HUMP_DTE) & (ok['dte'] >= 1) & (ok['fwd_iv'] >= HUMP_X * ref)]
-        if len(cand):
-            h = cand.loc[cand['fwd_iv'].idxmax()]
-            out['hump'] = dict(expiry=str(h['expiry']), dte=int(h['dte']), fwd_iv=float(h['fwd_iv']), ref_fwd=float(ref))
+    out['hump'] = session_event(ok, spot)['hump']          # 8.24.0: per session, from the straddles
     n = ok.iloc[0]
     if fin(n['straddle']):
         sd = math.sqrt(float(base['var_td']) * float(n['td']))
