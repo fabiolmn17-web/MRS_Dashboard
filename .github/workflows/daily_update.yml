@@ -15,6 +15,15 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      # 8.21.1 (10 Dec 2026): Gamma Live starts this run at the close (16:00 ET = 22:00 CET), because GitHub's schedule
+      # has run hours late since 30 Nov. Started on a weekday between 12:00 ET and 16:31 ET, the run waits here until
+      # 16:31 ET (the update stores a session only from 16:30 ET), then takes the commits made meanwhile. A scheduled or morning run goes on at once.
+      - name: Wait for the closed session
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          python3 wait_after_close.py 16:31
+          git pull --ff-only
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:

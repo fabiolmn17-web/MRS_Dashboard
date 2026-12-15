@@ -26,6 +26,15 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      # 8.21.1 (10 Dec 2026): Gamma Live starts this run at the close (16:00 ET = 22:00 CET), because GitHub's schedule
+      # has run hours late since 30 Nov. Started on a weekday between 12:00 ET and 17:00 ET, the run waits here until
+      # 17:00 ET (the time of its own schedule), then takes the commits made meanwhile. A scheduled or morning run goes on at once.
+      - name: Wait for the closed session
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          python3 wait_after_close.py 17:00
+          git pull --ff-only
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -74,6 +83,26 @@ jobs:
             # 9 Dec 2026 (MRS 8.20.0): Market internals, industries and sectors (full history, rewritten)
             [ -e StockScanner/output/internals_groups.csv ] && git add StockScanner/output/internals_groups.csv
             git diff --staged --quiet || git commit -m "industry: $(date +%Y-%m-%d)"
+            git pull --rebase --autostash || true
+            git push
+          fi
+
+      # ── 8.23.0 (13 Dec 2026): Where to look today, logged every night (StockScanner/run_shortlist.py) ──
+      # Reads the scan and the industry files above and appends the names the dashboard's section shows to
+      # shortlist_log.csv (same code as the page; a rerun of the same session replaces its rows). Commits only that file.
+      - name: Log the where-to-look lists
+        if: always()
+        continue-on-error: true
+        run: python StockScanner/run_shortlist.py
+
+      - name: Commit the where-to-look log
+        if: always()
+        run: |
+          git config user.name  "MRS Bot"
+          git config user.email "mrs-bot@epistruct.com"
+          if [ -f StockScanner/output/shortlist_log.csv ]; then
+            git add StockScanner/output/shortlist_log.csv
+            git diff --staged --quiet || git commit -m "shortlist: $(date +%Y-%m-%d)"
             git pull --rebase --autostash || true
             git push
           fi
