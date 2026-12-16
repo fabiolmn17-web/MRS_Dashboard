@@ -18,6 +18,7 @@ from pathlib import Path
 import pipeline
 import auto_fetch
 import risk_panel
+import bars_fill          # 8.26.0
 
 HIST_PATH = Path(__file__).parent / 'mrs_history.csv'
 
@@ -128,6 +129,13 @@ def main():
     # 3. Update history (append + rescore)
     hist = pipeline.update_history(hist, inp_map)
 
+    # 2b. 8.26.0: page fill. When Yahoo's SPY ends before the last closed session, that session's EODHD bars for every
+    #     ticker the page loads from Yahoo go to bars_fill.csv (the page and steps 3b / 3c add them). Never blocks.
+    try:
+        bars_fill.refresh(pipeline.last_closed_session(cutoff))
+    except Exception as e:
+        print(f'  Page fill skipped: {e}')
+
     # 3b. v5 forward log (risk panel lines). Never blocks the update. 8.25.0: also any of the last stored sessions whose
     #     line is still blank, computed as of that session (a session stored from EODHD before Yahoo had its bars gets
     #     its line at the next run that has them).
@@ -136,6 +144,7 @@ def main():
         etfs = pd.read_csv(ind_p)['ETF'].dropna().unique().tolist() if ind_p.exists() else []
         spy, v3, closes = risk_panel.fetch_inputs(etfs)
         spy, v3, closes = (pipeline.trim_to_closed(x, cutoff) for x in (spy, v3, closes))   # 8.18.2
+        spy, v3, closes = bars_fill.apply_risk(spy, v3, closes)                            # 8.26.0
         days = log_sessions(hist, 'pedal', last_day(spy))
         if not days:
             print(f'  Forward log skipped: SPY session {last_day(spy).date()} not in history')
@@ -155,7 +164,7 @@ def main():
     try:
         import allocation
         frames = {t_: pipeline.trim_to_closed(df_, cutoff) for t_, df_ in allocation.fetch().items()}   # 8.18.2
-        frames = {t_: f_ for t_, f_ in frames.items() if f_ is not None and len(f_)}
+        frames = bars_fill.apply_dict({t_: f_ for t_, f_ in frames.items() if f_ is not None and len(f_)})   # 8.26.0
         if frames:
             last = max(last_day(f_) for f_ in frames.values())
             key = 'SPY' if 'SPY' in frames else sorted(frames)[0]

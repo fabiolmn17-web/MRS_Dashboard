@@ -37,6 +37,7 @@ import today_card
 import exposure_guide          # v8.0.0 (15 Nov 2026): MRS v8 card (visual; words in a closed fold)
 import put_log                 # v8.0.0: daily SPY put log (pl_* columns), price on the hedge tile
 import state_view              # v8.1.0: scanner / leaders / laggards read through the v8 state
+import bars_fill               # 8.26.0: the last session from EODHD when Yahoo has not published it
 import data_check              # v8.3.0: morning data check strip (every automatic source vs the expected session)
 import ui                      # 8.4.0 (16 Nov 2026): one ATN component set (tags, bars, tiles, kickers) for every card
 import vol_view                # 8.4.0: Vol surface panel (Gamma Live close snapshot, Yahoo backup)
@@ -169,6 +170,11 @@ def load_alloc_inputs():
     except Exception as e:
         print(f'[allocation] fetch error: {e}')
         return {}
+
+
+def _alloc_inputs():
+    """8.26.0: load_alloc_inputs() plus the fill file's last session (bars_fill.apply, outside the 3-hour cache)."""
+    return bars_fill.apply_dict(load_alloc_inputs())
 
 
 @st.cache_data(ttl=3600)
@@ -634,7 +640,7 @@ if _deep in ('DEEP RISK-OFF', 'DEEP RISK-ON'):
 
 
 # ── Data for the decision strip, the leaders list and the scanner (loaded once, cached) ─────────
-_sec_closes = load_sector_data()
+_sec_closes = bars_fill.apply_closes(load_sector_data())     # 8.26.0: + the fill file's last session
 _sec_df     = build_sector_table(_sec_closes)
 _ind_df, _hold_df = load_industry_data()
 _scan_p = Path(__file__).parent / 'StockScanner' / 'output' / 'scan_results.csv'
@@ -665,8 +671,8 @@ def _eg_spy():
 
 _v8, _eg_h, _eg_ph, _eg_src = {}, None, None, None   # 8.16.1: _eg_src also feeds the Risk today levels
 try:
-    _eg_h = _eg_spy()
-    _eg_src = _eg_h if _eg_h is not None and len(_eg_h) else (load_alloc_inputs() or {}).get('SPY')
+    _eg_h = bars_fill.apply(_eg_spy(), 'SPY')                  # 8.26.0: + the fill file's last session
+    _eg_src = _eg_h if _eg_h is not None and len(_eg_h) else (_alloc_inputs() or {}).get('SPY')
     _eg_ph = chart_view.spy_phase(_eg_src)
     if _eg_ph is not None and len(_eg_ph):
         _v8_b, _v8_n = exposure_guide.clock(_eg_ph)
@@ -822,7 +828,7 @@ _health_slot = st.empty()          # filled at the end of the run with the load-
 _al_states = {}
 try:
     with st.spinner('Loading the allocation rule…'):
-        _al_data = load_alloc_inputs()
+        _al_data = _alloc_inputs()
     _al_states = allocation.build(_al_data) if _al_data else {}
     _al_g = allocation.entry_guide(_al_states)
     st.session_state['_alloc_spy_in'] = (_al_g[0] if _al_g else None)
@@ -838,6 +844,7 @@ try:
     _rp_etfs = tuple(sorted(_ind_df['ETF'].dropna().unique())) if _ind_df is not None and 'ETF' in _ind_df.columns else tuple()
     with st.spinner('Loading the risk panel…'):
         _rp_spy, _rp_v3, _rp_cl = load_risk_inputs(_rp_etfs)
+    _rp_spy, _rp_v3, _rp_cl = bars_fill.apply_risk(_rp_spy, _rp_v3, _rp_cl)     # 8.26.0
     if _rp_spy is not None and len(_rp_spy):
         _rp_snap = risk_panel.build_snapshot(hist, _rp_spy, _rp_v3, _rp_cl, pipeline.regime_label, phase=_eg_ph,
                                                levels=_eg_src)   # 8.16.1
@@ -1089,7 +1096,7 @@ with st.expander('Market detail: levels and changes, SPY / QQQ tickets, leaders,
 
     # ── Sector rotation at a glance (rotation_view.py) ─────────────────────────────
     try:
-        _rot_pts = rotation_view.rotation_points(load_sector_data(), SECTOR_MAP)
+        _rot_pts = rotation_view.rotation_points(bars_fill.apply_closes(load_sector_data()), SECTOR_MAP)
         if len(_rot_pts):
             _rot_ind, _ = load_industry_data()
             _rot_asof = str(_rot_ind['as_of'].iloc[0]) if _rot_ind is not None and 'as_of' in _rot_ind.columns else None
@@ -1240,8 +1247,13 @@ _wl_table = components.declare_component('wl_table', path=str(Path(__file__).par
 
 
 @st.cache_data(ttl=1800, show_spinner=False)
-def _chart_history(ticker):
+def _chart_history_raw(ticker):
     return chart_view.fetch(ticker)
+
+
+def _chart_history(ticker):
+    """8.26.0: the stock / ETF chart history plus the fill file's last session (outside the cache)."""
+    return bars_fill.apply(_chart_history_raw(ticker), ticker)
 
 
 # ── Watchlist (watchlist.py: CSV on the repo's "watchlist" branch, written with GITHUB_TOKEN) ─────────
@@ -3089,6 +3101,10 @@ try:
         ('Vol surface', vol_view.last_date(_vol_all) if _vol_all else None,
          'SPY smile / term structure: Gamma Live close push (vol_gl.json), Yahoo backup (vol_yahoo.json).', not _vol_all),
     ]
+    # 8.26.0: a chip whose date came from the fill file says so in its tooltip
+    _fill_t = {'SPY prices': ['SPY'], 'SPY tickets': ['SPY', 'QQQ'], 'Risk today': ['SPY'], 'Sectors': list(bars_fill.SECTORS)}
+    _items = [(n, d, tip + (bars_fill.note(_fill_t[n], d) if n in _fill_t and d is not None else ''), p)
+              for n, d, tip, p in _items]
     _check_slot.markdown(data_check.strip_html(_items, _HEALTH, data_check.expected_session()), unsafe_allow_html=True)
 except Exception as _hl_err:
     print(f'[data check] {_hl_err}')
