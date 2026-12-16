@@ -50,6 +50,43 @@ def is_trading_day(dt: pd.Timestamp) -> bool:
     return len(_CAL.holidays(start=dt, end=dt)) == 0
 
 
+REFILL_SESSIONS = 3     # 8.25.0: stored sessions whose blank forward-log lines are filled when the bars allow it
+
+
+def last_day(obj) -> pd.Timestamp:
+    """Last date of a date-indexed frame / series, tz-naive and normalised."""
+    idx = pd.to_datetime(obj.index)
+    if idx.tz is not None:
+        idx = idx.tz_localize(None)
+    return pd.Timestamp(idx.max()).normalize()
+
+
+def log_sessions(hist: pd.DataFrame, col: str, last: pd.Timestamp, n: int = REFILL_SESSIONS) -> list:
+    """8.25.0: stored sessions to write a forward-log line for, oldest first: the session of the fresh bars (`last`) if
+    it is stored, plus any of the last `n` stored sessions up to `last` whose `col` is still blank."""
+    d = pd.to_datetime(hist['date']).dt.normalize()
+    out = {pd.Timestamp(last)} if pd.Timestamp(last) in set(d) else set()
+    for i in hist.index[-n:]:
+        di = pd.Timestamp(d.loc[i])
+        if di <= last and (col not in hist.columns or pd.isna(hist.at[i, col])):
+            out.add(di)
+    return sorted(out)
+
+
+def write_row(hist: pd.DataFrame, day, row: dict) -> bool:
+    """Write the forward-log fields of `row` into the stored session `day` (in place). False if `day` is not stored."""
+    mask = pd.to_datetime(hist['date']).dt.normalize() == pd.Timestamp(day).normalize()
+    if not mask.any():
+        return False
+    for k, v in row.items():
+        if k not in hist.columns:
+            hist[k] = np.nan
+        if isinstance(v, str):
+            hist[k] = hist[k].astype(object)
+        hist.loc[mask, k] = v
+    return True
+
+
 def main():
     # 7 Nov 2026: the session this run belongs to, in New York time (auto_fetch._session_date). The scheduled
     # 21:30 UTC run often starts after 00:00 UTC; on Fridays the runner's UTC date was already Saturday, so the guard
@@ -91,48 +128,48 @@ def main():
     # 3. Update history (append + rescore)
     hist = pipeline.update_history(hist, inp_map)
 
-    # 3b. v5 forward log (risk panel lines for the last session). Never blocks the update.
+    # 3b. v5 forward log (risk panel lines). Never blocks the update. 8.25.0: also any of the last stored sessions whose
+    #     line is still blank, computed as of that session (a session stored from EODHD before Yahoo had its bars gets
+    #     its line at the next run that has them).
     try:
         ind_p = Path(__file__).parent / 'StockScanner' / 'output' / 'industry_rs.csv'
         etfs = pd.read_csv(ind_p)['ETF'].dropna().unique().tolist() if ind_p.exists() else []
         spy, v3, closes = risk_panel.fetch_inputs(etfs)
         spy, v3, closes = (pipeline.trim_to_closed(x, cutoff) for x in (spy, v3, closes))   # 8.18.2
-        snap = risk_panel.build_snapshot(hist, spy, v3, closes, pipeline.regime_label)
-        row = risk_panel.log_row(snap)
-        mask = pd.to_datetime(hist['date']).dt.normalize() == pd.Timestamp(snap['date']).normalize()
-        if mask.any():
-            for k, v in row.items():
-                if k not in hist.columns:
-                    hist[k] = np.nan
-                if isinstance(v, str):
-                    hist[k] = hist[k].astype(object)
-                hist.loc[mask, k] = v
-            print(f"  Forward log {pd.Timestamp(snap['date']).date()}: pedal {row['pedal']} | cell {row['cell']} | "
-                  f"corr {row['ind_corr63']} (1M {row.get('ind_corr21')}) | n_eff {row['n_eff5']} | put cost {row['put3m_cost']} | invested {row['vt_invested']}")
-        else:
-            print(f"  Forward log skipped: SPY session {pd.Timestamp(snap['date']).date()} not in history")
+        days = log_sessions(hist, 'pedal', last_day(spy))
+        if not days:
+            print(f'  Forward log skipped: SPY session {last_day(spy).date()} not in history')
+        for d0 in days:
+            hs = hist.loc[(pd.to_datetime(hist['date']).dt.normalize() <= d0).values]
+            snap = risk_panel.build_snapshot(hs, *(pipeline.trim_to_closed(x, d0) for x in (spy, v3, closes)),
+                                             pipeline.regime_label)
+            row = risk_panel.log_row(snap)
+            if write_row(hist, snap['date'], row):
+                print(f"  Forward log {pd.Timestamp(snap['date']).date()}: pedal {row['pedal']} | cell {row['cell']} | "
+                      f"corr {row['ind_corr63']} (1M {row.get('ind_corr21')}) | n_eff {row['n_eff5']} | put cost {row['put3m_cost']} | invested {row['vt_invested']}")
     except Exception as e:
         print(f'  Forward log skipped: {e}')
 
-    # 3c. Allocation rule forward log (allocation.py, 10 Nov 2026). Never blocks the update.
+    # 3c. Allocation rule forward log (allocation.py, 10 Nov 2026). Never blocks the update. 8.25.0: blank sessions too
+    #     (as 3b), each replayed on the bars up to that session.
     try:
         import allocation
-        al_states = allocation.build({t_: pipeline.trim_to_closed(df_, cutoff)          # 8.18.2: closed sessions
-                                      for t_, df_ in allocation.fetch().items()})
-        if al_states:
-            arow = allocation.log_row(al_states)
-            d0 = max(s_['date'] for s_ in al_states.values())
-            mask = pd.to_datetime(hist['date']).dt.normalize() == pd.Timestamp(d0).normalize()
-            if mask.any():
-                for k, v in arow.items():
-                    if k not in hist.columns:
-                        hist[k] = np.nan
-                    if isinstance(v, str):
-                        hist[k] = hist[k].astype(object)
-                    hist.loc[mask, k] = v
-                print(f"  Allocation log {pd.Timestamp(d0).date()}: " + ' | '.join(f'{k}={v}' for k, v in arow.items()))
-            else:
-                print(f'  Allocation log skipped: session {pd.Timestamp(d0).date()} not in history')
+        frames = {t_: pipeline.trim_to_closed(df_, cutoff) for t_, df_ in allocation.fetch().items()}   # 8.18.2
+        frames = {t_: f_ for t_, f_ in frames.items() if f_ is not None and len(f_)}
+        if frames:
+            last = max(last_day(f_) for f_ in frames.values())
+            key = 'SPY' if 'SPY' in frames else sorted(frames)[0]
+            days = log_sessions(hist, f'alloc_{key.lower()}_pos', last)
+            if not days:
+                print(f'  Allocation log skipped: session {last.date()} not in history')
+            for d0 in days:
+                al_states = allocation.build({t_: pipeline.trim_to_closed(f_, d0) for t_, f_ in frames.items()})
+                if not al_states:
+                    continue
+                arow = allocation.log_row(al_states)
+                dd = max(s_['date'] for s_ in al_states.values())
+                if write_row(hist, dd, arow):
+                    print(f"  Allocation log {pd.Timestamp(dd).date()}: " + ' | '.join(f'{k}={v}' for k, v in arow.items()))
     except Exception as e:
         print(f'  Allocation log skipped: {e}')
 

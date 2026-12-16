@@ -769,6 +769,46 @@ def trim_to_closed(obj, cutoff: pd.Timestamp):
     return obj.loc[(idx.normalize() <= cutoff)]
 
 
+def last_closed_session(cutoff: pd.Timestamp) -> pd.Timestamp:
+    """8.25.0: the last NYSE session on or before `cutoff` (closed_session_cutoff), holidays and weekends skipped."""
+    import data_check
+    d = pd.Timestamp(cutoff).normalize()
+    while not data_check._trading(d):
+        d -= pd.Timedelta(days=1)
+    return d
+
+
+def eodhd_fill(close: pd.DataFrame, cutoff: pd.Timestamp, last_stored, log=print) -> pd.DataFrame:
+    """8.25.0 (16 Dec 2026): when Yahoo has no bar for the last closed session, take SPY (close, volume), S&P 500, VIX
+    and SKEW for that session from EODHD (eodhd_fallback.session_closes). On 16 Dec Yahoo's SPY history still ended on
+    14 Dec at 04:37 ET, so every run kept 14 Dec. The row is used only with SPY and VIX present and SPY within 50% of the
+    last close. A later run compares it with Yahoo's bar (step 1b: S&P 500 close) and replaces it if they differ."""
+    exp = last_closed_session(cutoff)
+    have = close.index[close['spy'].notna()] if 'spy' in close.columns else close.index[:0]
+    newest = max([pd.Timestamp(last_stored).normalize()] + ([have.max()] if len(have) else []))
+    if exp <= newest:
+        return close
+    import eodhd_fallback
+    log(f'  Yahoo has no bar for {exp.date()} (its last is {newest.date()}): asking EODHD...')
+    got = eodhd_fallback.session_closes(exp, log=log)
+    if not np.isfinite(got.get('spy', np.nan)) or not np.isfinite(got.get('vix', np.nan)):
+        log(f'  EODHD has no SPY / VIX close for {exp.date()} either: no row this run')
+        return close
+    prev = float(close['spy'].dropna().iloc[-1]) if 'spy' in close.columns and close['spy'].notna().any() else np.nan
+    if np.isfinite(prev) and abs(got['spy'] / prev - 1) > eodhd_fallback.MAX_MOVE:
+        log(f'  EODHD SPY {got["spy"]:.2f} is more than 50% from {prev:.2f}: not used')
+        return close
+    close = close.copy()
+    for col in ('spy', 'spx', 'vix', 'skew', 'volume'):
+        if col not in close.columns:
+            close[col] = np.nan
+    close.loc[exp] = pd.Series({c: got.get(c, np.nan) for c in close.columns})
+    close = close.sort_index()
+    log(f'  {exp.date()} from EODHD: SPY {got["spy"]:.2f}, S&P 500 {got.get("spx", np.nan):.2f}, VIX {got["vix"]:.2f}, '
+        f'SKEW {got.get("skew", np.nan):.2f}, SPY volume {got.get("volume", np.nan):,.0f} (Yahoo replaces it later if it differs)')
+    return close
+
+
 # ── Core update logic ──────────────────────────────────────────────────────────
 def update_history(hist: pd.DataFrame, inp_map: dict, now_ny=None) -> pd.DataFrame:
     """
@@ -826,6 +866,9 @@ def update_history(hist: pd.DataFrame, inp_map: dict, now_ny=None) -> pd.DataFra
     else:
         print('  [WARN] No SPY bars fetched: no new rows this run.')
         close = close.iloc[0:0]
+
+    # ── 1a. The last closed session from EODHD when Yahoo has not published it (8.25.0) ──
+    close = eodhd_fill(close, cutoff, last_date)
 
     # ── 1b. Re-check the last stored sessions (8.18.2) ────────────────────────
     # A session stored while it still traded has an S&P 500 value that differs from the close: its market columns are

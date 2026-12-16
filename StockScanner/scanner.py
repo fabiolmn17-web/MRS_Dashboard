@@ -174,6 +174,12 @@ def run_scan(
             else:
                 log(f'  Yahoo has no {exp_day.date()} bar yet (single-ticker probe): the scan stays one session behind')
 
+    # 8.25.0 (16 Dec 2026): what Yahoo still lacks for the expected session comes from EODHD (one bulk call for the
+    # whole US market; Yahoo's SPY history still ended on 14 Dec at 04:37 ET on 16 Dec)
+    if lag and ('SPY' in lag or len(lag) > (1 - STALE_SHARE_OK) * max(len(price_data), 1)):
+        fill_from_eodhd(price_data, lag, exp_day, log)
+        lag = _lagging(price_data)
+
     spy_df = price_data.get('SPY')
     if spy_df is None or spy_df.empty:
         log('  ERROR: SPY data missing — aborting')
@@ -517,6 +523,30 @@ def expected_session(now=None) -> pd.Timestamp:
     while not _is_session(d):
         d -= timedelta(days=1)
     return pd.Timestamp(d)
+
+
+def prev_session(d: pd.Timestamp) -> pd.Timestamp:
+    """8.25.0: the NYSE session before `d`."""
+    d = pd.Timestamp(d).normalize() - pd.Timedelta(days=1)
+    while not _is_session(d.date()):
+        d -= pd.Timedelta(days=1)
+    return d
+
+
+def fill_from_eodhd(price_data: dict, tickers, exp_day: pd.Timestamp, log) -> int:
+    """8.25.0: append the expected session's EODHD bar to the frames in `tickers` that end one session before it
+    (eodhd_fallback.append_bars: no split that day, close within 50% of the last one). Never raises."""
+    try:
+        import sys
+        from pathlib import Path
+        root = str(Path(__file__).resolve().parent.parent)
+        if root not in sys.path:
+            sys.path.insert(0, root)
+        import eodhd_fallback
+        return eodhd_fallback.append_bars(price_data, tickers, exp_day, prev_session(exp_day), log)
+    except Exception as ex:
+        log(f'  EODHD fallback skipped ({type(ex).__name__})')
+        return 0
 
 
 def sessions_between(a: pd.Timestamp, b: pd.Timestamp) -> int:

@@ -362,6 +362,14 @@ def run_industry(verbose: bool = True):
                 log(f'  Yahoo has no {exp_day.date()} bar yet: the industry table stays one session behind')
     except Exception as ex:
         log(f'  freshness check skipped ({ex})')
+    try:                                   # 8.25.0: what Yahoo still lacks comes from EODHD (scanner.fill_from_eodhd)
+        from .scanner import expected_session, fill_from_eodhd
+        exp_day = expected_session()
+        lag = [t for t, d in price_data.items() if d is not None and len(d) and d.index.max() < exp_day]
+        if lag and ('SPY' in lag or len(lag) > 0.10 * max(len(price_data), 1)):
+            fill_from_eodhd(price_data, lag, exp_day, log)
+    except Exception as ex:
+        log(f'  EODHD fallback skipped ({type(ex).__name__})')
     missing = [t for t in all_tickers if t not in price_data]
     if missing:
         log(f'  No price data for {len(missing)}: {", ".join(missing[:30])}')
