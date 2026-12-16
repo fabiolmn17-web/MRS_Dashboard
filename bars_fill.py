@@ -14,6 +14,8 @@ How:
            frame ends on the session before it. A frame that already has the date is never changed, so Yahoo's own
            bars win as soon as they exist; a bar more than 50% from the last close is not used.
 Nothing here raises: on any problem the frame is returned as it came.
+8.26.1 (16 Dec 2026): a Yahoo row with open / high / low / volume but no close counts as missing (in yahoo_last and
+in apply / apply_closes, where the fill bar replaces it). That shape kept 8.26.0 from filling 15 Dec.
 """
 from functools import lru_cache
 from pathlib import Path
@@ -72,6 +74,28 @@ def _stamp(idx, d):
     return pd.Timestamp(d).tz_localize(idx.tz) if idx.tz is not None else pd.Timestamp(d)
 
 
+def _close_col(df):
+    return next((c for c in df.columns if str(c).lower() in ('close', 'adj close')), None)
+
+
+def _valid_end(obj):
+    """8.26.1: (obj without its trailing rows that have no close, the last date with a close). Yahoo can return a
+    session with open / high / low / volume but an empty close: on 16 Dec 2026 its chart data had SPY 15 Dec with
+    close null (open 701.15, high 701.88, low 688.45, volume 74.8M) while the quote showed 688.57."""
+    if isinstance(obj, pd.Series):
+        valid = pd.to_numeric(obj, errors='coerce').notna()
+    else:
+        cc = _close_col(obj)
+        if cc is None:
+            return obj, _last(obj.index)
+        valid = pd.to_numeric(obj[cc], errors='coerce').notna()
+    if not valid.any():
+        return obj, None
+    pos = int(np.flatnonzero(valid.values)[-1])
+    base = obj.iloc[:pos + 1]
+    return base, _last(base.index)
+
+
 def _ok_move(last_close, new_close) -> bool:
     try:
         return float(last_close) > 0 and float(new_close) > 0 and abs(float(new_close) / float(last_close) - 1) <= MAX_MOVE
@@ -89,7 +113,10 @@ def apply(obj, ticker: str, fill=None):
         rows = _rows(ticker, fill)
         if not len(rows):
             return obj
-        out = obj
+        out, last0 = _valid_end(obj)                      # 8.26.1: a trailing row without a close is replaced
+        if last0 is None:
+            return obj
+        added = False
         for _, r in rows.iterrows():
             last = _last(out.index)
             d = pd.Timestamp(r['date'])
@@ -100,6 +127,7 @@ def apply(obj, ticker: str, fill=None):
                     continue
                 out = pd.concat([out, pd.Series([float(r['close'])], index=pd.DatetimeIndex([_stamp(out.index, d)]),
                                                 name=out.name)])
+                added = True
                 continue
             cmap = {c: str(c).lower().replace('adj close', 'close') for c in out.columns}
             close_col = next((c for c, l in cmap.items() if l == 'close'), None)
@@ -111,7 +139,8 @@ def apply(obj, ticker: str, fill=None):
                 vals[c] = float(v) if pd.notna(v) else (float(r['close']) if l in ('open', 'high', 'low') else np.nan)
             new = pd.DataFrame([vals], index=pd.DatetimeIndex([_stamp(out.index, d)], name=out.index.name))
             out = pd.concat([out, new.astype({c: out[c].dtype for c in out.columns if out[c].dtype.kind == 'f'})])
-        return out
+            added = True
+        return out if added else obj
     except Exception as ex:
         print(f'[bars_fill] {ticker}: not applied ({type(ex).__name__})')
         return obj
@@ -133,7 +162,10 @@ def apply_closes(df: pd.DataFrame, fill=None, min_share: float = 0.8):
         fill = read() if fill is None else fill
         if not len(fill):
             return df
-        out = df
+        ok = df.notna().mean(axis=1) >= min_share                  # 8.26.1: a trailing row Yahoo left (mostly) empty
+        if not ok.any():
+            return df
+        out, added = df.iloc[:int(np.flatnonzero(ok.values)[-1]) + 1], False
         for d in sorted(fill['date'].unique()):
             d = pd.Timestamp(d)
             last = _last(out.index)
@@ -150,7 +182,8 @@ def apply_closes(df: pd.DataFrame, fill=None, min_share: float = 0.8):
                 else:
                     row[t] = np.nan
             out = pd.concat([out, pd.DataFrame([row], index=pd.DatetimeIndex([_stamp(out.index, d)], name=out.index.name))])
-        return out
+            added = True
+        return out if added else df
     except Exception as ex:
         print(f'[bars_fill] closes not applied ({type(ex).__name__})')
         return df
@@ -191,7 +224,10 @@ def yahoo_last(ticker='SPY'):
     try:
         import yfinance as yf
         h = yf.Ticker(ticker).history(period='5d')
-        return _last(h.index) if h is not None and len(h) else None
+        if h is None or not len(h) or 'Close' not in h.columns:
+            return None
+        h = h[pd.to_numeric(h['Close'], errors='coerce').notna()]          # 8.26.1: a row without a close is missing
+        return _last(h.index) if len(h) else None
     except Exception:
         return None
 

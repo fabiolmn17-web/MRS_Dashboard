@@ -73,6 +73,7 @@ jobs:
           git config user.email "mrs-bot@epistruct.com"
           git add mrs_history.csv
           git add vol_yahoo.json 2>/dev/null || true    # 8.4.0: Yahoo backup of the vol surface
+          git add bars_fill.csv 2>/dev/null || true     # 8.26.0: last session from EODHD for the page
           git diff --staged --quiet || git commit -m "MRS daily update $(python3 data_current.py label daily) (run $(date -u +'%Y-%m-%d %H:%M') UTC)"
           # 13 Nov 2026 (audit): take any commit that landed meanwhile (scanner, industry, gamma shadow, Fabio's
           # pushes) before pushing, as scanner.yml does; without it the push was rejected and the day's row lost.
