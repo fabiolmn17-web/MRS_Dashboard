@@ -9,12 +9,21 @@ on:
     # Cron is UTC: 08:30 UTC = 09:30 CET (winter). From 29 Mar 2027 (CEST) this is 10:30 Berlin; change to '30 7' then.
     # GitHub can start scheduled runs late.
     - cron: '30 8 * * 2-6'
+    # 8.25.0 (16 Dec 2026): catch-up tries; each stops after "Already current?" when the scan and the industry table
+    # have the last closed session. UTC, Tue-Sat: 01:00 = 02:00 Berlin, 04:15 = 05:15 Berlin (winter time).
+    - cron: '0 1 * * 2-6'
+    - cron: '15 4 * * 2-6'
   workflow_dispatch:
     inputs:
       universe:
         description: 'Universe: sp500, sp500_nasdaq100, russell1000, russell3000'
         required: false
         default: 'russell1000'
+
+# 8.25.0: one run at a time (scheduled tries wait for a running scan, then find the data current)
+concurrency:
+  group: can-slim-scanner
+  cancel-in-progress: false
 
 jobs:
   scan:
@@ -46,12 +55,25 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
+      # 8.25.0: a scheduled try stops here when the data is already current; a dispatched run always goes on.
+      - name: Already current?
+        id: cur
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            python3 data_current.py check scanner
+          else
+            echo "current=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Run scanner
+        if: steps.cur.outputs.current != 'true'
         env:
           UNIVERSE: ${{ inputs.universe || 'russell1000' }}
+          EODHD_API_KEY: ${{ secrets.EODHD_API_KEY }}    # 8.25.0: the session from EODHD when Yahoo lacks it
         run: python StockScanner/run_scanner.py
 
       - name: Commit results
+        if: steps.cur.outputs.current != 'true'
         run: |
           git config user.name  "MRS Bot"
           git config user.email "mrs-bot@epistruct.com"
@@ -62,19 +84,21 @@ jobs:
           [ -e StockScanner/output/internals_history.csv ] && git add StockScanner/output/internals_history.csv
           [ -e StockScanner/output/scan_coverage_low.txt ] && git add StockScanner/output/scan_coverage_low.txt
           git ls-files --error-unmatch StockScanner/output/scan_coverage_low.txt >/dev/null 2>&1 && git add -A StockScanner/output/scan_coverage_low.txt
-          git diff --staged --quiet || git commit -m "scanner: $(date +%Y-%m-%d)"
+          git diff --staged --quiet || git commit -m "scanner: $(python3 data_current.py label scanner) (run $(date -u +'%Y-%m-%d %H:%M') UTC)"
           git pull --rebase --autostash || true
           git push
 
       # ── Industry drill-down for the sector table (industry ETFs + top 10 holdings) ──
       # Runs even if the CAN SLIM scan fails, and commits only its own files (8.20.0: + internals_groups.csv).
       - name: Run industry RS
-        if: always()
+        if: always() && steps.cur.outputs.current != 'true'
         continue-on-error: true
+        env:
+          EODHD_API_KEY: ${{ secrets.EODHD_API_KEY }}    # 8.25.0
         run: python StockScanner/run_industry.py
 
       - name: Commit industry results
-        if: always()
+        if: always() && steps.cur.outputs.current != 'true'
         run: |
           git config user.name  "MRS Bot"
           git config user.email "mrs-bot@epistruct.com"
@@ -82,7 +106,7 @@ jobs:
             git add StockScanner/output/industry_rs.csv StockScanner/output/industry_holdings.csv
             # 9 Dec 2026 (MRS 8.20.0): Market internals, industries and sectors (full history, rewritten)
             [ -e StockScanner/output/internals_groups.csv ] && git add StockScanner/output/internals_groups.csv
-            git diff --staged --quiet || git commit -m "industry: $(date +%Y-%m-%d)"
+            git diff --staged --quiet || git commit -m "industry: $(python3 data_current.py label industry) (run $(date -u +'%Y-%m-%d %H:%M') UTC)"
             git pull --rebase --autostash || true
             git push
           fi
@@ -91,12 +115,12 @@ jobs:
       # Reads the scan and the industry files above and appends the names the dashboard's section shows to
       # shortlist_log.csv (same code as the page; a rerun of the same session replaces its rows). Commits only that file.
       - name: Log the where-to-look lists
-        if: always()
+        if: always() && steps.cur.outputs.current != 'true'
         continue-on-error: true
         run: python StockScanner/run_shortlist.py
 
       - name: Commit the where-to-look log
-        if: always()
+        if: always() && steps.cur.outputs.current != 'true'
         run: |
           git config user.name  "MRS Bot"
           git config user.email "mrs-bot@epistruct.com"
@@ -106,3 +130,9 @@ jobs:
             git pull --rebase --autostash || true
             git push
           fi
+
+      # 8.25.0: still behind after the run? From 00:00 ET the day after the session (06:00 Berlin) the run fails, so
+      # GitHub e-mails it instead of showing a green run with no new data. Earlier runs only warn (later tries retry).
+      - name: Data current after the run?
+        if: always() && steps.cur.outputs.current != 'true'
+        run: python3 data_current.py verify scanner

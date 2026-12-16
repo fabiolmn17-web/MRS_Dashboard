@@ -3,7 +3,19 @@ name: MRS Daily Update
 on:
   schedule:
     - cron: '30 21 * * 1-5'
+    # 8.25.0 (16 Dec 2026): catch-up tries. Yahoo sometimes publishes a session's daily bars hours late (15 Dec: still
+    # missing at 04:37 ET on 16 Dec) and GitHub starts scheduled runs hours late. Each try stops after "Already
+    # current?" when mrs_history.csv has the last closed session. UTC, Tue-Sat (= the Mon-Fri sessions):
+    # 00:00 = 01:00 Berlin, 03:30 = 04:30 Berlin, 05:00 = 06:00 Berlin (winter time).
+    - cron: '0 0 * * 2-6'
+    - cron: '30 3 * * 2-6'
+    - cron: '0 5 * * 2-6'
   workflow_dispatch:
+
+# 8.25.0: one run at a time; a try that lands while another run is going waits for it, then finds the data current.
+concurrency:
+  group: mrs-daily-update
+  cancel-in-progress: false
 
 jobs:
   update:
@@ -35,20 +47,40 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
+      # 8.25.0: a scheduled try stops here when the data is already current; a dispatched run (Gamma Live at the close,
+      # a manual run) always goes on.
+      - name: Already current?
+        id: cur
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            python3 data_current.py check daily
+          else
+            echo "current=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Run MRS update
+        if: steps.cur.outputs.current != 'true'
         run: python update_data.py
         env:
           TV_USERNAME: ${{ secrets.TV_USERNAME }}
           TV_PASSWORD: ${{ secrets.TV_PASSWORD }}
+          EODHD_API_KEY: ${{ secrets.EODHD_API_KEY }}    # 8.25.0: the session from EODHD when Yahoo lacks it
 
       - name: Commit updated history
+        if: steps.cur.outputs.current != 'true'
         run: |
           git config user.name  "MRS Bot"
           git config user.email "mrs-bot@epistruct.com"
           git add mrs_history.csv
           git add vol_yahoo.json 2>/dev/null || true    # 8.4.0: Yahoo backup of the vol surface
-          git diff --staged --quiet || git commit -m "MRS daily update $(date +'%Y-%m-%d')"
+          git diff --staged --quiet || git commit -m "MRS daily update $(python3 data_current.py label daily) (run $(date -u +'%Y-%m-%d %H:%M') UTC)"
           # 13 Nov 2026 (audit): take any commit that landed meanwhile (scanner, industry, gamma shadow, Fabio's
           # pushes) before pushing, as scanner.yml does; without it the push was rejected and the day's row lost.
           git pull --rebase --autostash
           git push
+
+      # 8.25.0: still behind after the run? From 00:00 ET the day after the session (06:00 Berlin) the run fails, so
+      # GitHub e-mails it instead of showing a green run with no new data. Earlier runs only warn (later tries retry).
+      - name: Data current after the run?
+        if: steps.cur.outputs.current != 'true'
+        run: python3 data_current.py verify daily
